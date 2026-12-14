@@ -141,11 +141,13 @@ No milestone claims parity for features whose underlying function is absent.
 - Remaining: device verification (file exporter/importer, chat-right
   layout, accent contrast), localisation only if the maintainer prioritises.
 
-## M8 — Ad handling investigation (priority 9, modular)
-Research update first (current Twitch countermeasures, policy). If
-approved: independent default-off module, resource-loader playlist
-rewriting A/B-measured against M1 policy metrics, degrade-to-ads
-baseline, no third-party proxy credential sharing, no promises.
+## M8 — Ad handling investigation (priority 9, modular) 🔍 investigation complete
+`docs/AdHandlingInvestigation.md` (2026-12-14): current SSAI/signalling,
+Nov–Dec 2026 countermeasures (ads on all backup player types, IP-checked
+playlist reloads), per-approach assessment, recommended default-off
+mute-and-cover module design with M1-metric A/B plan, decision list.
+**Implementation awaiting the maintainer's explicit approval — nothing built.**
+No third-party proxy credential sharing, no promises.
 
 ## Cross-cutting rules
 - Independent implementations; Xtra is behavioural reference (AGPL).

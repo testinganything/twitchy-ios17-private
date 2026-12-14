@@ -128,7 +128,9 @@ default-off, explicit opt-in, no credential/token sharing with third-party
 proxies, no DRM/access-control circumvention, degrade to ads-play
 baseline, playlist rewriting (resource-loader) kept independent from
 player policy so A/V sync and stall behaviour can be A/B measured.
-Status: **Missing — deliberate, pending policy/technical decision.**
+Status: **Missing — deliberate. M8 investigation complete
+(`docs/AdHandlingInvestigation.md`, 2026-12-14); implementation awaiting
+the maintainer's explicit approval.**
 
 ## G. Interface & customisation
 
