@@ -14,22 +14,22 @@ zero third-party dependencies. Xtra ≈67k lines Kotlin, 221 preference keys.
 |---|---|---|---|---|
 | Followed live streams | Already | RootView/AppModel, Helix `streams/followed` | ui/following | — |
 | Followed channels (offline list) | Partial | `channels/followed` fetched; offline presentation thin | ui/following/channels | Offline section + sort |
-| Followed games/categories | Missing | No followed-games API/UI | ui/following/games | Helix has no followed-games endpoint; local follow list (API limitation for sync) |
+| Followed games/categories | **Implemented M6 (local)** | Local follow list (Helix has no endpoint; UI says local), live streams section in Channels | No followed-games API/UI | ui/following/games | Helix has no followed-games endpoint; local follow list (API limitation for sync) |
 | Followed VODs | **Implemented M5** | followedVideos fan-out (cap 4, per-channel failure isolation, dedupe/newest merge) + Channels section | ui/following/videos | Cache TTL tuning; pagination beyond first page of follows |
-| Channel page + info | Partial | ChannelDetail/MobileChannelView: videos/clips; no About/panels/socials | ui/channel/{about,suggestions} | Helix users/channels + panels need GQL (API limitation for panels) |
+| Channel page + info | **Improved M6** | About: description, follower total when scope allows, created date, type, language/tags, teams+members; panels/socials API limitation stated in UI | ChannelDetail/MobileChannelView: videos/clips; no About/panels/socials | ui/channel/{about,suggestions} | Helix users/channels + panels need GQL (API limitation for panels) |
 | VOD/clip browsing per channel | Already | ChannelDetail library, sort recent/views | ui/channel/videos | — |
-| Game/category discovery | Already | Categories grid, category streams | ui/games, ui/top | Add Top streams tab |
+| Game/category discovery | **Improved M6** | Top tab (top live streams), category sort, local game follow | Categories grid, category streams | ui/games, ui/top | Add Top streams tab |
 | Search channels/streams/categories | Already | SearchView segmented kinds | ui/search/* | — |
 | Search games/videos/clips | **Partial M5 (API-limited)** | Videos/Clips kinds scoped by best-matching category (Helix has no global text search for videos/clips; UI states this) | ui/search/{games,videos} | Broadcaster-scoped clip search from channel page exists via library |
-| Tags & language filtering | Missing | Tags not decoded/filtered | StreamsSortDialog, FollowedChannelsSortDialog | Decode tags/language in Helix models; client-side filter |
-| Sorting options | Partial | Channel videos sort only, not persisted | sort dialogs | Persist + extend to streams/followed |
-| Teams | Missing | No teams API/UI | ui/team | Helix teams endpoints |
-| Recent searches | Partial | Stored (max 20), shown; no opt-out/delete | ui_store_recent_searches | Add prefs + delete UI |
+| Tags & language filtering | **Implemented M6** | language/tags/started_at decoded; persisted language+tag multi-select+min-viewers filter on Home/Top/Channels-games/Category | Tags not decoded/filtered | StreamsSortDialog, FollowedChannelsSortDialog | Decode tags/language in Helix models; client-side filter |
+| Sorting options | **Implemented M6** | Persisted stream (viewers/started/name), channel (live/name/followed), category sorts + menus | Channel videos sort only, not persisted | sort dialogs | Persist + extend to streams/followed |
+| Teams | **Implemented M6** | Helix teams/channel + teams?name=, About list, team members sheet | No teams API/UI | ui/team | Helix teams endpoints |
+| Recent searches | **Implemented M6** | Delete individual/all, opt-out pref honoured at record time | Stored (max 20), shown; no opt-out/delete | ui_store_recent_searches | Add prefs + delete UI |
 | Bookmarks/saved | **Implemented M5** | ContentBookmark (timestamped, tolerant decode, near-dupe replace), player menu create, Downloads list/jump/delete; favorites revived via channel context menu | ui/saved/{bookmarks,filters} | Saved filters = M6; bookmark label editing |
-| Custom saved filters | Missing | — | ui/saved/filters | Saved filter model over stream lists |
-| Local organisation (pin/hide channels) | Missing | — | following sort/hide | Local lists in PersonalData |
-| Live notifications | Requires external service / Platform | No notifications code | LiveNotificationWorker (polling) | iOS: APNs server needed for reliability; BGAppRefresh best-effort only. Do not promise parity |
-| Follow/unfollow actions | Missing | Read-only follows | ui_follow_button | Helix follow mutation needs scope; add |
+| Custom saved filters | **Implemented M6** | Named presets (language/tags/min viewers/sort) save/apply/delete, persisted | — | ui/saved/filters | Saved filter model over stream lists |
+| Local organisation (pin/hide channels) | **Implemented M6** | Pin (ordered first)/hide/unhide in followed list, persisted | — | following sort/hide | Local lists in PersonalData |
+| Live notifications | **Partial M6 (best-effort local)** | BGAppRefreshTask polling + local notification, default off, limitations stated in Settings; no APNs | No notifications code | LiveNotificationWorker (polling) | iOS: APNs server needed for reliability; BGAppRefresh best-effort only. Do not promise parity |
+| Follow/unfollow actions | **Implemented M6 (gated)** | Helix POST/DELETE channels/followed; user:manage:followed_users via explicit confirmation + device re-auth preserving existing scopes | Read-only follows | ui_follow_button | Helix follow mutation needs scope; add |
 
 ## B. Chat
 

@@ -70,11 +70,12 @@ private struct MobileTabContent: View {
     var goToDownloads: () -> Void
     var body: some View {
         Group {
-            if model.isOffline && [.home, .channels, .search].contains(destination) {
+            if model.isOffline && [.home, .top, .channels, .search].contains(destination) {
                 OfflineDiscoveryView(goToDownloads: goToDownloads)
             } else {
             switch destination {
             case .home: HomeView()
+            case .top: TopView()
             case .channels: ChannelsView()
             case .search: SearchView()
             case .downloads: DownloadsView()
@@ -126,8 +127,8 @@ struct MobileChannelView: View {
                 }
                 if tab == "About" {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text(profile?.description ?? "This channel hasn’t added a description.").font(.subheadline).foregroundStyle(.secondary)
                         if let live = channelLive { Text(live.title).font(.headline); Text(live.gameName).font(.subheadline).foregroundStyle(.secondary) }
+                        ChannelAboutView(login: selection.login, profile: profile, info: info)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 } else if loading || loadingSections.contains(tab) {
                     VStack(alignment: .leading, spacing: 14) {
@@ -199,6 +200,7 @@ struct MobileChannelView: View {
             } else if loading { ProgressView().frame(height: 36); Text("Loading channel…").font(.caption).foregroundStyle(.secondary) }
             else { Label("Offline", systemImage: "moon").font(.subheadline).foregroundStyle(.secondary) }
             Spacer(minLength: 0)
+            FollowChannelButton(broadcasterID: broadcasterID)
 
         }
     }

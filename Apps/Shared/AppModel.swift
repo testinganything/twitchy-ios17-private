@@ -262,6 +262,49 @@ import Network
     var followedStreams: [TwitchStream] = []
     var channels: [FollowedChannel] = []
     var categories: [TwitchCategory] = []
+    /// M6: live streams in locally followed games.
+    var followedGameStreams: [TwitchStream] = []
+    func refreshFollowedGameStreams() async {
+        guard let api else { followedGameStreams = []; return }
+        let ids = (personal.data.followedGames ?? []).map(\.gameID)
+        followedGameStreams = ids.isEmpty ? [] : await api.streams(gameIDs: ids)
+    }
+    // M6 browsing preferences applied to every stream list.
+    var streamSort: StreamSort { StreamSort(rawValue: personal.data.preferences.streamSort) ?? .viewers }
+    var channelSort: ChannelSort { ChannelSort(rawValue: personal.data.preferences.channelSort) ?? .liveFirst }
+    var categorySort: CategorySort { CategorySort(rawValue: personal.data.preferences.categorySort) ?? .popular }
+    func browsed(_ streams: [TwitchStream]) -> [TwitchStream] {
+        let prefs = personal.data.preferences
+        return StreamBrowsing.sort(
+            StreamBrowsing.filter(streams,
+                                  language: prefs.streamLanguage.isEmpty ? nil : prefs.streamLanguage,
+                                  tags: prefs.streamTags,
+                                  minimumViewers: prefs.streamMinimumViewers),
+            by: streamSort)
+    }
+    func applySavedFilter(_ filter: SavedStreamFilter) {
+        personal.data.preferences.streamLanguage = filter.language ?? ""
+        personal.data.preferences.streamTags = filter.tags
+        personal.data.preferences.streamMinimumViewers = filter.minimumViewers
+        personal.data.preferences.streamSort = filter.sort.rawValue
+    }
+    var canManageFollows: Bool {
+        auth.session?.scopes.contains(TwitchAuthManager.manageFollowsScope) == true
+    }
+    func isFollowingChannel(_ broadcasterID: String?) -> Bool {
+        guard let broadcasterID else { return false }
+        return channels.contains { $0.id == broadcasterID }
+    }
+    /// Follow/unfollow via Helix. Caller must have obtained the
+    /// manage-follows scope through the explicit authorisation flow.
+    func setFollowing(broadcasterID: String, following: Bool) async throws {
+        guard let api, let session = auth.session, canManageFollows else {
+            throw ClientError.message("Follow management needs extra Twitch authorisation.")
+        }
+        try await api.setFollowing(userID: session.userID, broadcasterID: broadcasterID,
+                                   following: following)
+        await refresh()
+    }
     var channelsCursor: String?
     var streamsCursor: String?
     var error: String?
@@ -446,7 +489,7 @@ import Network
         Task { await sources.refreshAvailability() }
         await sync.sync()
     }
-    func login(chat: Bool = false, presentSettings: Bool = true) async {
+    func login(chat: Bool = false, manageFollows: Bool = false, presentSettings: Bool = true) async {
         guard !auth.isSigningIn else {
             #if !os(tvOS)
             if presentSettings { showingSettings = true }
@@ -457,7 +500,8 @@ import Network
         if presentSettings { showingSettings = true }
         #endif
         guard hasTwitchRegistration else { return }
-        await auth.login(configuration: configuration, chat: chat)
+        await auth.login(configuration: configuration, chat: chat,
+                         extraScopes: manageFollows ? [TwitchAuthManager.manageFollowsScope] : [])
         #if os(macOS)
         if let value = auth.deviceCode?.verificationUri, let url = URL(string: value), url.scheme == "https", url.host == "www.twitch.tv" || url.host == "twitch.tv" { NSWorkspace.shared.open(url) }
         #elseif os(iOS)
@@ -584,5 +628,81 @@ private final class DiscoveryFixtureSecrets: SecretStore, @unchecked Sendable {
     func read(_ key: String) throws -> Data? { key == "session" ? session : nil }
     func write(_ data: Data, key: String) throws { if key == "session" { session = data } }
     func delete(_ key: String) throws { if key == "session" { session = nil } }
+}
+#endif
+
+#if os(iOS)
+import BackgroundTasks
+import UserNotifications
+
+/// M6 best-effort live notifications: BGAppRefreshTask polling of
+/// followed streams + local notifications. No APNs, no server;
+/// iOS schedules refresh opportunistically, so alerts may be late
+/// or missed. Default off (Preferences.liveNotifications).
+enum LiveNotifications {
+    static let taskIdentifier = "twitchy.live-refresh"
+    private static let knownKey = "liveNotifications.knownLiveIDs"
+
+    static func register(model: AppModel) {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier,
+                                        using: nil) { task in
+            guard let refresh = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false); return
+            }
+            schedule()
+            let work = Task { @MainActor in
+                let success = await check(model: model)
+                refresh.setTaskCompleted(success: success)
+            }
+            refresh.expirationHandler = { work.cancel() }
+        }
+    }
+
+    static func schedule() {
+        let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    @MainActor
+    static func setEnabled(_ enabled: Bool, model: AppModel) async {
+        if enabled {
+            _ = try? await UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound])
+            schedule()
+            _ = await check(model: model) // seed known-live set, no alerts
+        } else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
+        }
+    }
+
+    @MainActor
+    private static func check(model: AppModel) async -> Bool {
+        guard model.personal.data.preferences.liveNotifications,
+              let api = model.api, let session = model.auth.session else { return false }
+        do {
+            let live = try await api.followedStreams(userID: session.userID).data
+            let defaults = UserDefaults.standard
+            let known = Set(defaults.stringArray(forKey: knownKey) ?? [])
+            let current = Set(live.map(\.userId))
+            defaults.set(Array(current), forKey: knownKey)
+            // First run only seeds; alert on channels newly live since.
+            guard defaults.bool(forKey: knownKey + ".seeded") else {
+                defaults.set(true, forKey: knownKey + ".seeded")
+                return true
+            }
+            for stream in live where !known.contains(stream.userId) {
+                let content = UNMutableNotificationContent()
+                content.title = "\(stream.userName) is live"
+                content.body = stream.title
+                content.sound = .default
+                let request = UNNotificationRequest(
+                    identifier: "live-\(stream.userId)-\(stream.id)",
+                    content: content, trigger: nil)
+                try? await UNUserNotificationCenter.current().add(request)
+            }
+            return true
+        } catch { return false }
+    }
 }
 #endif

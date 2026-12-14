@@ -95,11 +95,27 @@ No milestone claims parity for features whose underlying function is absent.
 - Remaining: device verification (background downloads, resume),
   macOS bookmark entry, bookmark label editing.
 
-## M6 — Browsing depth (priority 6)
-Tags/language filters, persisted sorting, followed games (local),
-teams, channel About, follow/unfollow, saved filters, local pin/hide,
-recent-search controls, Top tab. Notifications: best-effort local only
-unless an APNs backend is approved.
+## M6 — Browsing depth (priority 6) ✅ implemented (this change)
+- Helix stream language/tags/started_at decoded; persisted client-side
+  filter (language picker, tag multi-select from present tags, minimum
+  viewers) + persisted sorts (streams/channels/categories) applied to
+  Home, Top (new tab), followed-games and category lists.
+- Local followed games (no Helix endpoint; UI labels it local) with
+  live-streams section; saved filter presets CRUD/apply; pin/hide/
+  unhide followed channels; recent-search delete/clear/opt-out.
+- Teams via Helix teams/channel + teams?name= with members; channel
+  About (description, follower total when scope-gated endpoint allows,
+  created date, type, language/tags; panels/socials = API limitation,
+  stated in UI, not faked).
+- Follow/unfollow via Helix channels/followed, gated behind explicit
+  confirmation + device re-auth for user:manage:followed_users only;
+  existing scopes preserved during re-auth.
+- Live notifications: BGAppRefreshTask polling + local notification,
+  default off, honest limitations in Settings; Info.plist fetch mode +
+  BGTaskSchedulerPermittedIdentifiers. No APNs claims.
+- Tests: M6BrowsingTests (written, not run — no Swift toolchain here).
+- Remaining: device verification (background refresh timing, follow
+  mutation against real account, follower-count scope behaviour).
 
 ## M7 — Settings & polish (priorities 7, 10)
 Preference-driven theme/accent/density, layout prefs, searchable

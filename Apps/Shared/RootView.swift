@@ -5,9 +5,9 @@ import TwitchyAPI
 import TwitchyDesignSystem
 
 enum Destination: String, CaseIterable, Identifiable {
-    case home = "Home", channels = "Channels", search = "Search", downloads = "Downloads", profile = "Profile"
+    case home = "Home", top = "Top", channels = "Channels", search = "Search", downloads = "Downloads", profile = "Profile"
     var id: String { rawValue }
-    var icon: String { switch self { case .home: "house"; case .channels: "person.2"; case .search: "magnifyingglass"; case .downloads: "arrow.down.circle"; case .profile: "person.crop.circle" } }
+    var icon: String { switch self { case .home: "house"; case .top: "chart.bar"; case .channels: "person.2"; case .search: "magnifyingglass"; case .downloads: "arrow.down.circle"; case .profile: "person.crop.circle" } }
 }
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -147,7 +147,7 @@ struct RootView: View {
                     if let selection = model.selectedChannel {
                         if let item = model.offlineDownload, selection.offlineDownloadID == item.id { DesktopOfflineWatchView(item: item) }
                         else { ChannelDetail(selection: selection).id(selection.id) }
-                    } else if model.isOffline && (destination == nil || [.home, .channels, .search].contains(destination!)) {
+                    } else if model.isOffline && (destination == nil || [.home, .top, .channels, .search].contains(destination!)) {
                         OfflineDiscoveryView { destination = .downloads }
                     } else if destination == .home || destination == nil {
                         MacHomeView()
@@ -241,7 +241,7 @@ struct RootView: View {
     }
     @ViewBuilder private func screen(_ item: Destination) -> some View {
         Group {
-            switch item { case .home: HomeView(); case .channels: ChannelsView(); case .search: SearchView(); case .downloads: DownloadsView(); case .profile: ProfileView() }
+            switch item { case .home: HomeView(); case .top: TopView(); case .channels: ChannelsView(); case .search: SearchView(); case .downloads: DownloadsView(); case .profile: ProfileView() }
         }.navigationTitle(item.rawValue)
         #if !os(macOS)
         .toolbar { ToolbarItem { Button { model.showingSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings").accessibilityIdentifier("settings.open") } }
@@ -312,6 +312,7 @@ struct HomeView: View {
                 if let error = model.error { Notice(error) }
                 if model.api == nil { LoginPrompt() }
                 else {
+                    StreamFilterBar(streams: model.streams + model.followedStreams)
                     #if os(iOS)
                     if let featured = model.recommendedStreams.first ?? model.followedStreams.first ?? model.streams.first {
                         VStack(alignment: .leading, spacing: 12) {
@@ -319,8 +320,8 @@ struct HomeView: View {
                         }
                     }
                     #endif
-                    if !model.recommendedStreams.isEmpty { StreamSection(title: "For you · Live now", streams: model.recommendedStreams) }
-                    if !model.followedStreams.isEmpty { StreamSection(title: "Following · Live now", streams: model.followedStreams) }
+                    if !model.recommendedStreams.isEmpty { StreamSection(title: "For you · Live now", streams: model.browsed(model.recommendedStreams)) }
+                    if !model.followedStreams.isEmpty { StreamSection(title: "Following · Live now", streams: model.browsed(model.followedStreams)) }
                     #if os(tvOS)
                     let resumable = model.personal.data.history.filter { $0.contentID != nil && $0.position > 0 }
                     if !resumable.isEmpty {
@@ -331,10 +332,11 @@ struct HomeView: View {
                     #else
                     if !model.personal.data.history.isEmpty { WatchHistoryRow() }
                     #endif
-                    StreamSection(title: "Popular right now", streams: model.streams)
+                    StreamSection(title: "Popular right now", streams: model.browsed(model.streams))
                     if model.streamsCursor != nil { Button("Load more streams") { Task { await model.moreStreams() } } }
                     Text("Popular categories").font(.title2.bold())
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 190))], spacing: 20) { ForEach(model.categories) { category in NavigationLink { CategoryDetail(category: category) } label: { VStack(alignment: .leading) { DiscoveryImage(URL(string: category.boxArtUrl.replacingOccurrences(of: "{width}", with: "285").replacingOccurrences(of: "{height}", with: "380"))).aspectRatio(0.75, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10)); Text(category.name).font(.headline).lineLimit(1) } }.buttonStyle(.plain) } }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 190))], spacing: 20) { ForEach(StreamBrowsing.sortCategories(model.categories, by: model.categorySort)) { category in NavigationLink { CategoryDetail(category: category) } label: { VStack(alignment: .leading) { DiscoveryImage(URL(string: category.boxArtUrl.replacingOccurrences(of: "{width}", with: "285").replacingOccurrences(of: "{height}", with: "380"))).aspectRatio(0.75, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10)); Text(category.name).font(.headline).lineLimit(1) } }.buttonStyle(.plain)
+                        .contextMenu { CategoryFollowButton(category: category) } } }
                     if model.streams.isEmpty && !model.loading { EmptyState("No streams loaded", detail: "Refresh to try Twitch again.") }
                 }
                 }
@@ -391,6 +393,16 @@ struct ChannelsView: View {
     @State private var filter = ""
     @State private var followedVideos: [Video] = []
     @State private var followedVideosLoaded = false
+    private var organisedChannels: [FollowedChannel] {
+        let filtered = model.channels.filter {
+            filter.isEmpty || $0.broadcasterName.localizedCaseInsensitiveContains(filter)
+        }
+        let sorted = StreamBrowsing.sortChannels(
+            filtered, liveIDs: Set(model.followedStreams.map(\.userId)), by: model.channelSort)
+        return ChannelOrganisation.organise(sorted, login: \.broadcasterLogin,
+                                            pinned: model.personal.data.pinnedChannels ?? [],
+                                            hidden: model.personal.data.hiddenChannels ?? [])
+    }
     var body: some View {
         Group {
             if !model.startupComplete || (model.loading && model.channels.isEmpty) { DiscoverySkeleton(style: .channels).padding(24) }
@@ -399,7 +411,22 @@ struct ChannelsView: View {
                 List {
                     if let error = model.error { Notice(error) }
                     if model.channels.isEmpty { EmptyState("Your followed channels", detail: "Follow channels on Twitch to see them here.", symbol: "person.2") }
-                    ForEach(model.channels.filter { filter.isEmpty || $0.broadcasterName.localizedCaseInsensitiveContains(filter) }) { channel in
+                    if !(model.personal.data.followedGames ?? []).isEmpty {
+                        Section("Followed games · Live") {
+                            if model.followedGameStreams.isEmpty {
+                                Text("No live streams in your followed games right now.").font(.caption).foregroundStyle(.secondary)
+                            }
+                            ForEach(model.browsed(model.followedGameStreams)) { stream in
+                                Button { model.open(login: stream.userLogin, name: stream.userName, id: stream.userId) } label: {
+                                    HStack { VStack(alignment: .leading) { Text(stream.userName).font(.headline); Text(stream.gameName).font(.caption).foregroundStyle(.secondary) }; Spacer(); Text("LIVE · \(stream.viewerCount.formatted())").font(.caption.bold()).foregroundStyle(TwitchyTheme.live) }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Section {
+                        ChannelSortMenu()
+                    }
+                    ForEach(organisedChannels) { channel in
                         let live = model.followedStreams.first { $0.userId == channel.id }
                         Button { model.open(login: channel.broadcasterLogin, name: channel.broadcasterName, id: channel.id) } label: {
                             HStack { DiscoveryImage(model.avatars[channel.id], symbol: "person.crop.circle").frame(width: 44, height: 44).clipShape(Circle()); VStack(alignment: .leading) { Text(channel.broadcasterName).font(.headline); Text(live?.gameName ?? "Offline").font(.caption).foregroundStyle(.secondary) }; Spacer(); if let live { Text("LIVE · \(live.viewerCount.formatted())").font(.caption.bold()).foregroundStyle(TwitchyTheme.live) } }
@@ -409,9 +436,21 @@ struct ChannelsView: View {
                                    systemImage: model.personal.data.favorites.contains(channel.broadcasterLogin.lowercased()) ? "star.slash" : "star") {
                                 model.personal.favorite(channel.broadcasterLogin.lowercased())
                             }
+                            Button((model.personal.data.pinnedChannels ?? []).contains(channel.broadcasterLogin.lowercased()) ? "Unpin channel" : "Pin channel",
+                                   systemImage: "pin") { model.personal.togglePinned(channel.broadcasterLogin) }
+                            Button("Hide channel", systemImage: "eye.slash", role: .destructive) {
+                                model.personal.toggleHidden(channel.broadcasterLogin)
+                            }
                         }
                     }
                     if model.channelsCursor != nil { Button("Load more channels") { Task { await model.moreChannels() } } }
+                    if !(model.personal.data.hiddenChannels ?? []).isEmpty {
+                        Section("Hidden channels") {
+                            ForEach(model.personal.data.hiddenChannels ?? [], id: \.self) { login in
+                                HStack { Text(login); Spacer(); Button("Unhide") { model.personal.toggleHidden(login) } }
+                            }
+                        }
+                    }
                     if !followedVideos.isEmpty {
                         Section("Latest VODs from followed channels") {
                             ForEach(followedVideos) { video in
@@ -422,6 +461,9 @@ struct ChannelsView: View {
                         }
                     }
                 }.searchable(text: $filter, prompt: "Filter followed channels").refreshable { await model.refresh(); followedVideosLoaded = false }
+                .task(id: (model.personal.data.followedGames ?? []).map(\.gameID).joined(separator: ",")) {
+                    await model.refreshFollowedGameStreams()
+                }
                 .task(id: model.channels.map(\.id).joined(separator: ",")) {
                     guard !followedVideosLoaded, let api = model.api, !model.channels.isEmpty else { return }
                     followedVideos = await api.followedVideos(channelIDs: model.channels.map(\.id))
@@ -437,7 +479,17 @@ struct CategoryDetail: View {
     @State private var streams: [TwitchStream] = []
     @State private var cursor: String?
     @State private var error: String?
-    var body: some View { ScrollView { VStack(alignment: .leading) { if let error { Notice(error) }; StreamSection(title: category.name, streams: streams); if cursor != nil { Button("Load more") { Task { await load(more: true) } } } }.padding(24) }.navigationTitle(category.name).task { await load(more: false) } }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack { CategoryFollowButton(category: category); Spacer() }
+                StreamFilterBar(streams: streams)
+                if let error { Notice(error) }
+                StreamSection(title: category.name, streams: model.browsed(streams))
+                if cursor != nil { Button("Load more") { Task { await load(more: true) } } }
+            }.padding(24)
+        }.navigationTitle(category.name).task { await load(more: false) }
+    }
     private func load(more: Bool) async { do { guard let api = model.api else { return }; let page = try await api.streams(gameID: category.id, after: more ? cursor : nil); streams = more ? streams + page.data : page.data; cursor = page.pagination?.cursor } catch { self.error = error.localizedDescription } }
 }
 #Preview { RootView().environment(AppModel()) }
@@ -717,4 +769,305 @@ struct TwitchRegistrationTutorial: View {
         copied = true
     }
     #endif
+}
+
+// MARK: - M6 browsing depth
+
+/// Top live streams overall (Helix streams, viewer order), with the
+/// same persisted filter/sort as every other list.
+struct TopView: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if model.api == nil { LoginPrompt() }
+                else {
+                    StreamFilterBar(streams: model.streams)
+                    StreamSection(title: "Top live streams", streams: model.browsed(model.streams))
+                    if model.streamsCursor != nil {
+                        Button("Load more streams") { Task { await model.moreStreams() } }
+                    }
+                }
+            }.padding(24)
+        }.refreshable { await model.restoreLibrary() }
+    }
+}
+
+/// Persisted language/tag/min-viewers filter + sort + saved presets.
+/// Applied client-side to discovery, followed, category and Top lists.
+struct StreamFilterBar: View {
+    @Environment(AppModel.self) private var model
+    var streams: [TwitchStream]
+    @State private var showingSave = false
+    @State private var presetName = ""
+    private var prefs: Preferences { model.personal.data.preferences }
+    private var isFiltering: Bool {
+        !prefs.streamLanguage.isEmpty || !prefs.streamTags.isEmpty || prefs.streamMinimumViewers > 0
+    }
+    var body: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Picker("Language", selection: Binding(
+                    get: { prefs.streamLanguage },
+                    set: { model.personal.data.preferences.streamLanguage = $0 })) {
+                    Text("Any language").tag("")
+                    ForEach(StreamLanguages.common, id: \.code) { language in
+                        Text(language.name).tag(language.code)
+                    }
+                }
+            } label: {
+                Label(prefs.streamLanguage.isEmpty ? "Language"
+                      : StreamLanguages.name(for: prefs.streamLanguage),
+                      systemImage: "globe")
+            }
+            Menu {
+                let tags = StreamBrowsing.availableTags(in: streams)
+                if tags.isEmpty { Text("No tags in this list") }
+                ForEach(tags, id: \.self) { tag in
+                    Button {
+                        var selected = prefs.streamTags
+                        if let index = selected.firstIndex(where: { $0.lowercased() == tag.lowercased() }) {
+                            selected.remove(at: index)
+                        } else { selected.append(tag) }
+                        model.personal.data.preferences.streamTags = selected
+                    } label: {
+                        Label(tag, systemImage: prefs.streamTags.contains {
+                            $0.lowercased() == tag.lowercased()
+                        } ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+                if !prefs.streamTags.isEmpty {
+                    Divider()
+                    Button("Clear tags", role: .destructive) {
+                        model.personal.data.preferences.streamTags = []
+                    }
+                }
+            } label: {
+                Label(prefs.streamTags.isEmpty ? "Tags" : "Tags (\(prefs.streamTags.count))",
+                      systemImage: "tag")
+            }
+            Menu {
+                Picker("Minimum viewers", selection: Binding(
+                    get: { prefs.streamMinimumViewers },
+                    set: { model.personal.data.preferences.streamMinimumViewers = $0 })) {
+                    Text("Any viewers").tag(0)
+                    ForEach([10, 50, 100, 500, 1000, 5000], id: \.self) { value in
+                        Text("\(value.formatted())+").tag(value)
+                    }
+                }
+            } label: { Label("Viewers", systemImage: "person.2") }
+            Menu {
+                Picker("Sort streams", selection: Binding(
+                    get: { prefs.streamSort },
+                    set: { model.personal.data.preferences.streamSort = $0 })) {
+                    ForEach(StreamSort.allCases, id: \.rawValue) { sort in
+                        Text(sort.label).tag(sort.rawValue)
+                    }
+                }
+            } label: { Label(model.streamSort.label, systemImage: "arrow.up.arrow.down") }
+            Menu {
+                ForEach(model.personal.data.savedFilters ?? []) { filter in
+                    Button(filter.name) { model.applySavedFilter(filter) }
+                }
+                if !(model.personal.data.savedFilters ?? []).isEmpty { Divider() }
+                Button("Save current filter…") { showingSave = true }
+                ForEach(model.personal.data.savedFilters ?? []) { filter in
+                    Button("Delete “\(filter.name)”", role: .destructive) {
+                        model.personal.deleteFilter(id: filter.id)
+                    }
+                }
+            } label: { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+            if isFiltering {
+                Button("Clear") {
+                    model.personal.data.preferences.streamLanguage = ""
+                    model.personal.data.preferences.streamTags = []
+                    model.personal.data.preferences.streamMinimumViewers = 0
+                }.font(.caption)
+            }
+            Spacer()
+        }
+        .font(.subheadline)
+        .alert("Save filter", isPresented: $showingSave) {
+            TextField("Name", text: $presetName)
+            Button("Save") {
+                let name = presetName.trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty else { return }
+                model.personal.saveFilter(SavedStreamFilter(
+                    name: name,
+                    language: prefs.streamLanguage.isEmpty ? nil : prefs.streamLanguage,
+                    tags: prefs.streamTags,
+                    minimumViewers: prefs.streamMinimumViewers,
+                    sort: model.streamSort))
+                presetName = ""
+            }
+            Button("Cancel", role: .cancel) { presetName = "" }
+        } message: {
+            Text("Saves the current language, tags, minimum viewers and sort as a reusable preset.")
+        }
+    }
+}
+
+struct ChannelSortMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Menu {
+            Picker("Sort followed channels", selection: Binding(
+                get: { model.personal.data.preferences.channelSort },
+                set: { model.personal.data.preferences.channelSort = $0 })) {
+                ForEach(ChannelSort.allCases, id: \.rawValue) { sort in
+                    Text(sort.label).tag(sort.rawValue)
+                }
+            }
+        } label: {
+            Label("Sort: \(model.channelSort.label)", systemImage: "arrow.up.arrow.down")
+                .font(.subheadline)
+        }
+    }
+}
+
+/// Local follow/unfollow for a game/category (Helix has no
+/// followed-games endpoint; this never syncs to Twitch).
+struct CategoryFollowButton: View {
+    @Environment(AppModel.self) private var model
+    let category: TwitchCategory
+    var body: some View {
+        let following = model.personal.isFollowingGame(category.id)
+        Button(following ? "Unfollow game (local)" : "Follow game (local)",
+               systemImage: following ? "heart.slash" : "heart") {
+            model.personal.toggleFollowedGame(FollowedGame(
+                gameID: category.id, name: category.name, boxArtURL: category.boxArtUrl))
+            Task { await model.refreshFollowedGameStreams() }
+        }
+    }
+}
+
+/// Follow/unfollow with explicit extra authorisation (M6). The
+/// user:manage:followed_users scope is requested only when the user
+/// taps through the explanation; never automatically.
+struct FollowChannelButton: View {
+    @Environment(AppModel.self) private var model
+    let broadcasterID: String?
+    @State private var confirmingAuthorisation = false
+    @State private var busy = false
+    @State private var error: String?
+    var body: some View {
+        let following = model.isFollowingChannel(broadcasterID)
+        VStack(alignment: .leading, spacing: 4) {
+            Button(following ? "Unfollow" : "Follow",
+                   systemImage: following ? "heart.slash" : "heart") {
+                guard let broadcasterID else { return }
+                if model.canManageFollows {
+                    busy = true
+                    Task {
+                        do { try await model.setFollowing(broadcasterID: broadcasterID, following: !following) }
+                        catch { self.error = error.localizedDescription }
+                        busy = false
+                    }
+                } else { confirmingAuthorisation = true }
+            }
+            .buttonStyle(.bordered).disabled(busy || broadcasterID == nil || !model.accountSignedIn)
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+        }
+        .confirmationDialog("Allow follow management?", isPresented: $confirmingAuthorisation) {
+            Button("Authorise on Twitch") { Task { await model.login(manageFollows: true) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Following or unfollowing channels needs one extra Twitch permission (user:manage:followed_users). You'll confirm it on Twitch; chat and browsing permissions are unchanged. Afterwards, tap Follow again.")
+        }
+    }
+}
+
+/// Channel About details Helix provides (M6): description, follower
+/// total when the scope-gated endpoint allows it, account creation,
+/// broadcaster type, language/tags, and teams. Panels and social
+/// links are not available from Helix and are not fabricated.
+struct ChannelAboutView: View {
+    @Environment(AppModel.self) private var model
+    let login: String
+    let profile: TwitchUser?
+    let info: ChannelInfo?
+    @State private var followers: Int?
+    @State private var teams: [TwitchTeam] = []
+    @State private var selectedTeam: TwitchTeam?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(profile?.description.isEmpty == false ? profile!.description
+                 : "This channel hasn't added a description.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if let followers {
+                Label("\(followers.formatted()) followers", systemImage: "person.2")
+                    .font(.subheadline)
+            }
+            if let created = profile?.createdAt {
+                Label("On Twitch since \(String(created.prefix(10)))", systemImage: "calendar")
+                    .font(.subheadline)
+            }
+            if let type = profile?.broadcasterType, !type.isEmpty {
+                Label(type.capitalized, systemImage: "checkmark.seal").font(.subheadline)
+            }
+            if let language = info?.broadcasterLanguage, !language.isEmpty {
+                Label(StreamLanguages.name(for: language), systemImage: "globe").font(.subheadline)
+            }
+            if let tags = info?.tags, !tags.isEmpty {
+                Text(tags.map { "#\($0)" }.joined(separator: "  "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !teams.isEmpty {
+                Text("Teams").font(.headline)
+                ForEach(teams) { team in
+                    Button { selectedTeam = team } label: {
+                        HStack {
+                            DiscoveryImage(team.thumbnailUrl.flatMap(URL.init(string:)),
+                                           symbol: "person.3")
+                                .frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 8))
+                            Text(team.teamDisplayName).font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+            Text("Panels and social links aren't available through Twitch's public API.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: profile?.id ?? login) {
+            guard let api = model.api, let id = profile?.id else { return }
+            followers = try? await api.followerCount(broadcasterID: id)
+            teams = (try? await api.channelTeams(broadcasterID: id)) ?? []
+        }
+        .sheet(item: $selectedTeam) { team in
+            NavigationStack { TeamDetailView(team: team) }
+        }
+    }
+}
+
+struct TeamDetailView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let team: TwitchTeam
+    @State private var members: [TwitchTeam.Member] = []
+    @State private var info: String?
+    var body: some View {
+        List {
+            if let info, !info.isEmpty { Section { Text(info).font(.subheadline) } }
+            Section("Members") {
+                if members.isEmpty { Text("Loading members…").foregroundStyle(.secondary) }
+                ForEach(members) { member in
+                    Button {
+                        dismiss()
+                        model.open(login: member.userLogin, name: member.userName, id: member.userId)
+                    } label: { Text(member.userName) }
+                }
+            }
+        }
+        .navigationTitle(team.teamDisplayName)
+        .task {
+            guard let api = model.api else { return }
+            if let full = try? await api.team(name: team.teamName), let full {
+                members = full.users ?? []
+                info = full.info ?? team.info
+            }
+        }
+    }
 }

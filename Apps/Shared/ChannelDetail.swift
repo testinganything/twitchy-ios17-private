@@ -515,14 +515,14 @@ extension ChannelDetail {
             } else if metadataLoading { ProgressView("Loading channel…") }
             else { Label("Currently offline", systemImage: "moon").foregroundStyle(.secondary) }
             ShareLink(item: channelURL) { Label("Share", systemImage: "square.and.arrow.up") }.buttonStyle(.bordered)
+            FollowChannelButton(broadcasterID: profile?.id ?? selection.broadcasterID)
             Spacer()
         }
     }
     private var aboutChannel: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("About \(profile?.displayName ?? selection.name)").font(.title2.bold())
-            Text(profile?.description.isEmpty == false ? profile!.description : "This channel hasn't added a description yet.")
-                .foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            ChannelAboutView(login: selection.login, profile: profile, info: channelInfo)
         }.padding(22).frame(maxWidth: .infinity, alignment: .leading).macSurface()
     }
     private var channelURL: URL { URL(string: "https://www.twitch.tv/\(selection.login)")! }

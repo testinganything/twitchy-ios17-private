@@ -9,10 +9,20 @@ public struct Page<T: Codable & Sendable>: Codable, Sendable {
 }
 public struct TwitchUser: Codable, Sendable, Identifiable {
     public var id: String; public var login: String; public var displayName: String; public var profileImageUrl: String; public var description: String; public var offlineImageUrl: String? = nil
+    /// M6 About fields Helix provides. Panels/social links are not in
+    /// Helix (API limitation) and are not faked.
+    public var createdAt: String? = nil
+    public var broadcasterType: String? = nil
+    public var viewCount: Int? = nil
 }
 public struct TwitchStream: Codable, Sendable, Identifiable {
     public var id: String; public var userId: String; public var userLogin: String; public var userName: String
     public var gameId: String; public var gameName: String; public var title: String; public var viewerCount: Int; public var thumbnailUrl: String
+    /// M6 filter/sort fields from Helix streams.
+    public var language: String? = nil
+    public var tags: [String]? = nil
+    public var startedAt: String? = nil
+    public var isMature: Bool? = nil
     public var thumbnail: URL? { URL(string: thumbnailUrl.replacingOccurrences(of: "{width}", with: "640").replacingOccurrences(of: "{height}", with: "360")) }
 }
 public struct FollowedChannel: Codable, Sendable, Identifiable {
@@ -25,7 +35,26 @@ public struct SearchChannel: Codable, Sendable, Identifiable {
 public struct TwitchCategory: Codable, Sendable, Identifiable { public var id: String; public var name: String; public var boxArtUrl: String }
 public struct Video: Codable, Sendable, Identifiable { public var id: String; public var userId: String; public var userLogin: String; public var userName: String? = nil; public var title: String; public var thumbnailUrl: String; public var duration: String; public var url: String; public var viewCount: Int? = nil; public var createdAt: String? = nil }
 public struct Clip: Codable, Sendable, Identifiable { public var broadcasterId: String? = nil; public var gameId: String? = nil; public var id: String; public var title: String; public var thumbnailUrl: String; public var broadcasterName: String; public var url: String; public var viewCount: Int? = nil; public var createdAt: String? = nil; public var duration: Double? = nil }
-public struct ChannelInfo: Codable, Sendable { public var broadcasterId: String; public var broadcasterLogin: String; public var broadcasterName: String; public var gameName: String; public var title: String }
+public struct ChannelInfo: Codable, Sendable {
+    public var broadcasterId: String; public var broadcasterLogin: String; public var broadcasterName: String; public var gameName: String; public var title: String
+    public var broadcasterLanguage: String? = nil
+    public var tags: [String]? = nil
+    public var delay: Int? = nil
+}
+/// Helix team (M6). `teams` lists a channel's teams;
+/// `teams?name=` returns one team with its members.
+public struct TwitchTeam: Codable, Sendable, Identifiable {
+    public var id: String; public var teamName: String; public var teamDisplayName: String
+    public var info: String? = nil
+    public var thumbnailUrl: String? = nil
+    public var banner: String? = nil
+    public var backgroundImageUrl: String? = nil
+    public var users: [Member]? = nil
+    public struct Member: Codable, Sendable, Identifiable {
+        public var id: String { userId }
+        public var userId: String; public var userLogin: String; public var userName: String
+    }
+}
 public struct Emote: Codable, Sendable, Identifiable { public var id: String; public var name: String; public var images: Images; public struct Images: Codable, Sendable { public var url1x: String; public var url2x: String; public var url4x: String; enum CodingKeys: String, CodingKey { case url1x = "url1X", url2x = "url2X", url4x = "url4X" } } }
 public struct BadgeSet: Codable, Sendable { public var setId: String; public var versions: [Version]; public struct Version: Codable, Sendable { public var id: String; public var imageUrl1x: String; public var title: String; enum CodingKeys: String, CodingKey { case id, title; case imageUrl1x = "imageUrl1X" } } }
 /// Helix `bits/cheermotes` entry: tiers carry animated/static image sets.
@@ -184,6 +213,56 @@ public actor TwitchAPIClient {
             pages += results
         }
         return FollowedVODs.merge(pages, limit: limit)
+    }
+    // MARK: - M6 browsing depth
+    /// Teams a channel belongs to (Helix `teams/channel`).
+    public func channelTeams(broadcasterID: String) async throws -> [TwitchTeam] {
+        try await get(TwitchTeam.self, "teams/channel", ["broadcaster_id": broadcasterID]).data
+    }
+    /// One team with members (Helix `teams?name=`).
+    public func team(name: String) async throws -> TwitchTeam? {
+        try await get(TwitchTeam.self, "teams", ["name": name]).data.first
+    }
+    /// Follower total. Helix `channels/followers` is scope-gated
+    /// (moderator:read:followers); callers must treat failure as
+    /// "not available", never as zero.
+    public func followerCount(broadcasterID: String) async throws -> Int? {
+        try await get(FollowedChannel.self, "channels/followers",
+                      ["broadcaster_id": broadcasterID, "first": "1"]).total
+    }
+    /// Follow/unfollow (Helix POST/DELETE `channels/followed`).
+    /// Requires the user:manage:followed_users scope, requested only
+    /// through the explicit extra-authorisation flow.
+    public func setFollowing(userID: String, broadcasterID: String, following: Bool) async throws {
+        let r = try request("channels/followed",
+                            query: [.init(name: "user_id", value: userID),
+                                    .init(name: "broadcaster_id", value: broadcasterID)],
+                            method: following ? "POST" : "DELETE")
+        _ = try await http.response(r)
+    }
+    /// Live streams across locally followed games (fan-out, capped).
+    public func streams(gameIDs: [String], maxConcurrent: Int = 4) async -> [TwitchStream] {
+        let ids = Array(Set(gameIDs)).sorted()
+        guard !ids.isEmpty else { return [] }
+        let cap = min(8, max(1, maxConcurrent))
+        var pages: [[TwitchStream]] = []
+        var index = 0
+        while index < ids.count {
+            if Task.isCancelled { break }
+            let batch = Array(ids[index..<min(index + cap, ids.count)])
+            index += batch.count
+            let results = await withTaskGroup(of: [TwitchStream].self) { group in
+                for id in batch {
+                    group.addTask { [self] in (try? await streams(gameID: id))?.data ?? [] }
+                }
+                var collected: [[TwitchStream]] = []
+                for await page in group { collected.append(page) }
+                return collected
+            }
+            pages += results
+        }
+        var seen = Set<String>()
+        return pages.flatMap { $0 }.filter { seen.insert($0.id).inserted }
     }
     public func emotes(broadcasterID: String? = nil) async throws -> Page<Emote> { if let id = broadcasterID { return try await get(Emote.self, "chat/emotes", ["broadcaster_id": id]) }; return try await get(Emote.self, "chat/emotes/global") }
     public func cheermotes(broadcasterID: String? = nil) async throws -> Page<Cheermote> {

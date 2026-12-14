@@ -152,8 +152,23 @@ public struct OAuthAttempt: Sendable {
             }
         }
     }
-    public func login(configuration: OAuthConfiguration, chat: Bool = false) async {
-        await startDeviceLogin(clientID: configuration.deviceClientID, chat: chat)
+    /// Extra scopes are only ever requested from an explicit user
+    /// action (chat, follow management), never automatically. Any
+    /// scopes the current session already holds are preserved so
+    /// re-authorising for one feature cannot drop another.
+    public func login(configuration: OAuthConfiguration, chat: Bool = false,
+                      extraScopes: [String] = []) async {
+        await startDeviceLogin(clientID: configuration.deviceClientID, chat: chat,
+                               extraScopes: extraScopes)
+    }
+    public static let manageFollowsScope = "user:manage:followed_users"
+    public func scopeSet(chat: Bool, extraScopes: [String]) -> [String] {
+        var scopes = ["user:read:follows"]
+        if chat { scopes += ["user:read:chat", "user:write:chat"] }
+        scopes += extraScopes
+        scopes += session?.scopes ?? []
+        var seen = Set<String>()
+        return scopes.filter { seen.insert($0).inserted }
     }
     public func loginWithBrowser(configuration: OAuthConfiguration, chat: Bool = false) async {
         #if !os(tvOS)
@@ -219,7 +234,8 @@ public struct OAuthAttempt: Sendable {
         cancelValidationOperation()
         status = session == nil ? "Not connected" : "Connection needs attention"; error = nil
     }
-    public func startDeviceLogin(clientID: String, chat: Bool = false) async {
+    public func startDeviceLogin(clientID: String, chat: Bool = false,
+                                 extraScopes: [String] = []) async {
         guard !clientID.isEmpty else { error = "Set a public Device Flow Client ID in Settings."; return }
         deviceTask?.cancel(); cancelValidationOperation(); error = nil; status = "Signing in"
         #if !os(tvOS)
@@ -227,7 +243,7 @@ public struct OAuthAttempt: Sendable {
         #endif
         let current = UUID(); generation = current
         do {
-            let scopes = (["user:read:follows"] + (chat ? ["user:read:chat", "user:write:chat"] : [])).joined(separator: " ")
+            let scopes = scopeSet(chat: chat, extraScopes: extraScopes).joined(separator: " ")
             let response = try await http.transport.send(formRequest("device", ["client_id": clientID, "scopes": scopes]))
             guard response.status == 200 else { throw oauthFailure(response) }
             let code = try JSONCoding.decoder().decode(DeviceCode.self, from: response.data); guard generation == current else { return }; deviceCode = code; status = "Waiting for authorization"

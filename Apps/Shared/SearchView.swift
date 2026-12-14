@@ -30,8 +30,26 @@ struct SearchView: View {
                 if !model.startupComplete { DiscoverySkeleton(style: .channels) }
                 else if !canBrowse { LoginPrompt() }
                 else if query.isEmpty {
-                    Text("Recent searches").font(.title2.bold())
-                    ForEach(model.personal.data.recentSearches, id: \.self) { text in Button { query = text } label: { Label(text, systemImage: "clock") } }
+                    HStack {
+                        Text("Recent searches").font(.title2.bold())
+                        Spacer()
+                        if !model.personal.data.recentSearches.isEmpty {
+                            Button("Clear all", role: .destructive) { model.personal.clearRecentSearches() }
+                                .font(.caption)
+                        }
+                    }
+                    if !model.personal.data.preferences.recentSearchesEnabled {
+                        Text("Recent searches are off in Settings.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(model.personal.data.recentSearches, id: \.self) { text in
+                        HStack {
+                            Button { query = text } label: { Label(text, systemImage: "clock") }
+                            Spacer()
+                            Button { model.personal.removeRecentSearch(text) } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }.buttonStyle(.plain).accessibilityLabel("Delete recent search \(text)")
+                        }
+                    }
                     EmptyState("Find your next stream", detail: "Search channels or categories. Videos and clips are searched by category (Twitch has no global video search).", symbol: "magnifyingglass")
                 } else {
                     if loading { DiscoverySkeleton(style: .channels) }

@@ -94,6 +94,17 @@ public struct Preferences: Codable, Sendable, Equatable {
     /// M5: only start transfers on unmetered connections
     /// (URLSession allowsCellularAccess = false).
     public var downloadsWiFiOnly = false
+    /// M6 browsing: persisted stream filter + sorts. Empty language = any.
+    public var streamLanguage = ""
+    public var streamTags: [String] = []
+    public var streamMinimumViewers = 0
+    public var streamSort = StreamSort.viewers.rawValue
+    public var channelSort = ChannelSort.liveFirst.rawValue
+    public var categorySort = CategorySort.popular.rawValue
+    /// M6: record recent searches (opt-out) and best-effort local
+    /// live notifications via background refresh (default off).
+    public var recentSearchesEnabled = true
+    public var liveNotifications = false
     public init() {}
 
     // Tolerant decode: preferences saved by older builds (missing newer
@@ -107,6 +118,8 @@ public struct Preferences: Codable, Sendable, Equatable {
         case pictureInPicture, retryPlayback, playbackSpeed, playerVolume
         case backgroundAudio, chatOverlay, videoFill, hiddenPlayerButtons
         case maxConcurrentDownloads, downloadStorageLimitGB, downloadsWiFiOnly
+        case streamLanguage, streamTags, streamMinimumViewers, streamSort
+        case channelSort, categorySort, recentSearchesEnabled, liveNotifications
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -142,6 +155,14 @@ public struct Preferences: Codable, Sendable, Equatable {
         maxConcurrentDownloads = min(5, max(1, try container.decodeIfPresent(Int.self, forKey: .maxConcurrentDownloads) ?? defaults.maxConcurrentDownloads))
         downloadStorageLimitGB = max(0, try container.decodeIfPresent(Double.self, forKey: .downloadStorageLimitGB) ?? defaults.downloadStorageLimitGB)
         downloadsWiFiOnly = try container.decodeIfPresent(Bool.self, forKey: .downloadsWiFiOnly) ?? defaults.downloadsWiFiOnly
+        streamLanguage = try container.decodeIfPresent(String.self, forKey: .streamLanguage) ?? defaults.streamLanguage
+        streamTags = try container.decodeIfPresent([String].self, forKey: .streamTags) ?? defaults.streamTags
+        streamMinimumViewers = max(0, try container.decodeIfPresent(Int.self, forKey: .streamMinimumViewers) ?? defaults.streamMinimumViewers)
+        streamSort = try container.decodeIfPresent(String.self, forKey: .streamSort) ?? defaults.streamSort
+        channelSort = try container.decodeIfPresent(String.self, forKey: .channelSort) ?? defaults.channelSort
+        categorySort = try container.decodeIfPresent(String.self, forKey: .categorySort) ?? defaults.categorySort
+        recentSearchesEnabled = try container.decodeIfPresent(Bool.self, forKey: .recentSearchesEnabled) ?? defaults.recentSearchesEnabled
+        liveNotifications = try container.decodeIfPresent(Bool.self, forKey: .liveNotifications) ?? defaults.liveNotifications
     }
 }
 public struct WatchSession: Codable, Identifiable, Sendable, Equatable {
@@ -196,6 +217,11 @@ public struct PersonalData: Codable, Sendable {
     public var favorites: [String] = []
     /// M5 timestamped bookmarks; optional so older files decode.
     public var bookmarks: [ContentBookmark]? = nil
+    /// M6 local organisation; optional so older files decode.
+    public var followedGames: [FollowedGame]? = nil
+    public var savedFilters: [SavedStreamFilter]? = nil
+    public var pinnedChannels: [String]? = nil
+    public var hiddenChannels: [String]? = nil
     public var history: [WatchEntry] = []
     public var recentSearches: [String] = []
     public var watchSessions: [WatchSession]? = nil
@@ -251,7 +277,40 @@ public struct PersonalData: Codable, Sendable {
         }.sorted { $0.score == $1.score ? $0.login < $1.login : $0.score > $1.score }
     }
     public func clearHistory() { data.history = []; data.watchSessions = []; data.historyClearedAt = .now }
-    public func searched(_ text: String) { guard !text.isEmpty else { return }; data.recentSearches.removeAll { $0 == text }; data.recentSearches.insert(text, at: 0); data.recentSearches = Array(data.recentSearches.prefix(20)) }
+    public func searched(_ text: String) {
+        data.recentSearches = RecentSearches.adding(text, to: data.recentSearches,
+                                                    enabled: data.preferences.recentSearchesEnabled)
+    }
+    public func removeRecentSearch(_ text: String) {
+        data.recentSearches = RecentSearches.removing(text, from: data.recentSearches); data.modifiedAt = .now
+    }
+    public func clearRecentSearches() { data.recentSearches = []; data.modifiedAt = .now }
+    public func toggleFollowedGame(_ game: FollowedGame) {
+        var games = data.followedGames ?? []
+        if games.contains(where: { $0.gameID == game.gameID }) { games.removeAll { $0.gameID == game.gameID } }
+        else { games.append(game) }
+        data.followedGames = games; data.modifiedAt = .now
+    }
+    public func isFollowingGame(_ gameID: String) -> Bool {
+        (data.followedGames ?? []).contains { $0.gameID == gameID }
+    }
+    public func saveFilter(_ filter: SavedStreamFilter) {
+        var filters = data.savedFilters ?? []
+        if let index = filters.firstIndex(where: { $0.id == filter.id }) { filters[index] = filter }
+        else { filters.append(filter) }
+        data.savedFilters = filters; data.modifiedAt = .now
+    }
+    public func deleteFilter(id: UUID) {
+        data.savedFilters = (data.savedFilters ?? []).filter { $0.id != id }; data.modifiedAt = .now
+    }
+    public func togglePinned(_ login: String) {
+        data.pinnedChannels = ChannelOrganisation.toggling(login, in: data.pinnedChannels ?? [])
+        data.modifiedAt = .now
+    }
+    public func toggleHidden(_ login: String) {
+        data.hiddenChannels = ChannelOrganisation.toggling(login, in: data.hiddenChannels ?? [])
+        data.modifiedAt = .now
+    }
 }
 
 /// tvOS permits writable files in Caches. CloudKit restores evicted data; credentials stay in Keychain.

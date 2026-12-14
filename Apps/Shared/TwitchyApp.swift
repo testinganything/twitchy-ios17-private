@@ -3,7 +3,18 @@ import TwitchyDesignSystem
 import AVKit
 
 @main struct TwitchyApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        #if os(iOS)
+        // Must register before launch finishes.
+        LiveNotifications.register(model: model)
+        if model.personal.data.preferences.liveNotifications {
+            LiveNotifications.schedule()
+        }
+        #endif
+    }
     var body: some Scene {
         WindowGroup {
             RootView().environment(model).tint(TwitchyTheme.accent)

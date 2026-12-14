@@ -1,5 +1,6 @@
 import SwiftUI
 import TwitchyCore
+import TwitchyAPI
 import TwitchySources
 import TwitchyDesignSystem
 
@@ -168,6 +169,44 @@ struct SettingsView: View {
                 }
                 Section("Downloads") { Text("Stored: \(ByteCountFormatter.string(fromByteCount: model.downloads.storageBytes, countStyle: .file))"); Text("Authorized media only. Transfers stay local. Apple TV does not store offline downloads.").font(.caption).foregroundStyle(.secondary) }
                 Section("Appearance") { Toggle("Dark theme", isOn: $personal.data.preferences.darkTheme); Toggle("Reduce animations", isOn: $personal.data.preferences.reduceMotion) }
+                Section("Browsing") {
+                    Picker("Stream language", selection: $personal.data.preferences.streamLanguage) {
+                        Text("Any language").tag("")
+                        ForEach(StreamLanguages.common, id: \.code) { language in
+                            Text(language.name).tag(language.code)
+                        }
+                    }
+                    Picker("Sort streams", selection: $personal.data.preferences.streamSort) {
+                        ForEach(StreamSort.allCases, id: \.rawValue) { sort in Text(sort.label).tag(sort.rawValue) }
+                    }
+                    Picker("Sort followed channels", selection: $personal.data.preferences.channelSort) {
+                        ForEach(ChannelSort.allCases, id: \.rawValue) { sort in Text(sort.label).tag(sort.rawValue) }
+                    }
+                    Picker("Sort categories", selection: $personal.data.preferences.categorySort) {
+                        ForEach(CategorySort.allCases, id: \.rawValue) { sort in Text(sort.label).tag(sort.rawValue) }
+                    }
+                    Toggle("Save recent searches", isOn: $personal.data.preferences.recentSearchesEnabled)
+                    if !personal.data.recentSearches.isEmpty {
+                        Button("Clear recent searches", role: .destructive) { personal.clearRecentSearches() }
+                    }
+                    ForEach(personal.data.savedFilters ?? []) { filter in
+                        HStack {
+                            Text(filter.name)
+                            Spacer()
+                            Button("Delete", role: .destructive) { personal.deleteFilter(id: filter.id) }
+                        }
+                    }
+                    #if os(iOS)
+                    Toggle("Live notifications (best effort)", isOn: Binding(
+                        get: { personal.data.preferences.liveNotifications },
+                        set: { enabled in
+                            personal.data.preferences.liveNotifications = enabled
+                            Task { await LiveNotifications.setEnabled(enabled, model: model) }
+                        }))
+                    Text("Checks followed channels during iOS background refresh and posts a local notification when one goes live. iOS decides when (or whether) background refresh runs, so alerts can be delayed or missed. This is not push notification and needs no server.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    #endif
+                }
                 Section {
                     NavigationLink { AdvancedSettingsView() } label: { Label("Advanced", systemImage: "gearshape.2") }
                         .accessibilityIdentifier("settings.advanced")
