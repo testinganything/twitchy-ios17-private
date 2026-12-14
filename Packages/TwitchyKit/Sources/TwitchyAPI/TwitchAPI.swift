@@ -66,8 +66,8 @@ public struct Cheermote: Codable, Sendable {
         public struct Images: Codable, Sendable {
             public var dark: Scales; public var light: Scales?
             public struct Scales: Codable, Sendable {
-                public var animated: [String: String]?; public var static: [String: String]?
-                enum CodingKeys: String, CodingKey { case animated, `static` }
+                public var animated: [String: String]?; public var staticImages: [String: String]?
+                enum CodingKeys: String, CodingKey { case animated; case staticImages = "static" }
             }
         }
     }
@@ -78,7 +78,7 @@ public struct Cheermote: Codable, Sendable {
                 ?? tiers.min(by: { $0.minBits < $1.minBits }) else { return nil }
         let dark = tier.images.dark
         if let value = dark.animated?[scale] ?? dark.animated?["1"] { return URL(string: value) }
-        if let value = dark.static?[scale] ?? dark.static?["1"] { return URL(string: value) }
+        if let value = dark.staticImages?[scale] ?? dark.staticImages?["1"] { return URL(string: value) }
         return nil
     }
 }
