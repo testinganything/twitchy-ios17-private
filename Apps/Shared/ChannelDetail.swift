@@ -275,17 +275,11 @@ struct ChatPanel: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(chat.messages) { message in
-                                #if os(macOS)
-                                MacChatMessage(message: message, timestamp: receivedAt[message.id] ?? .now, badgeImages: chat.badgeImages).id(message.id)
-                                #else
-                                HStack(alignment: .top, spacing: 5) {
-                                if model.personal.data.preferences.timestamps { Text((receivedAt[message.id] ?? .now).formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
-                                ForEach(message.badges, id: \.setId) { badge in if let url = chat.badgeImages["\(badge.setId)/\(badge.id)"] { AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }.frame(width: 18, height: 18).accessibilityLabel(badge.setId) } }
-                                Text(message.chatterUserName).bold().foregroundStyle(chatColor(message.color))
-                                if model.personal.data.preferences.emotes { MessageFragments(message: message, catalog: chat.emoteCatalog) } else { Text(message.message.text) }
-                                }.font(.system(size: model.personal.data.preferences.chatFontSize)).id(message.id)
-                                #endif
+                            ForEach(visibleMessages) { message in
+                                ChatMessageView(message: message, receivedAt: receivedAt[message.id] ?? .now,
+                                                badgeImages: chat.badgeImages, catalog: chat.emoteCatalog,
+                                                cheermoteImage: { chat.cheermoteImage(prefix: $0, bits: $1) },
+                                                emoteSize: 28, badgeSize: 18).id(message.id)
                             }
                         }.padding(.vertical, 8)
                     }
@@ -361,36 +355,12 @@ struct ChatPanel: View {
         }.onDisappear { if companionChat == nil { chat.disconnect() } }
     }
     private func send() { guard let id = broadcasterID, let api = model.api, let session = model.auth.session else { return }; sending = true; Task { if await chat.send(api: api, broadcasterID: id, userID: session.userID, text: text) { text = "" }; sending = false } }
-    private func chatColor(_ value: String) -> Color { guard let hex = UInt32(value.replacingOccurrences(of: "#", with: ""), radix: 16) else { return TwitchyTheme.highlight }; return Color(hex: hex) }
-}
-struct MessageFragments: View {
-    var message: TwitchyChat.ChatMessage
-    var catalog = EmoteCatalog()
-    var body: some View {
-        // Twitch native emotes arrive as fragments; third-party emotes
-        // (7TV/BTTV/FFZ) are tokenised from the text fragments.
-        HStack(alignment: .top, spacing: 2) {
-            ForEach(Array(message.message.fragments.enumerated()), id: \.offset) { _, fragment in
-                if let emote = fragment.emote {
-                    AsyncImage(url: URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(emote.id)/default/dark/1.0")) { image in image.resizable().scaledToFit() } placeholder: { Text(fragment.text) }
-                        .frame(width: 28, height: 28).accessibilityLabel(fragment.text)
-                } else if catalog.count > 0 {
-                    ForEach(Array(catalog.tokenise(fragment.text).enumerated()), id: \.offset) { _, token in
-                        switch token {
-                        case .text(let value): Text(value).fixedSize(horizontal: false, vertical: true)
-                        case .emote(let emote):
-                            if let url = emote.url(preferredScale: 2) {
-                                AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Text(emote.name) }
-                                    .frame(width: 28, height: 28).accessibilityLabel(emote.name)
-                            } else { Text(emote.name) }
-                        }
-                    }
-                } else { Text(fragment.text).fixedSize(horizontal: false, vertical: true) }
-            }
-        }
+    private var visibleMessages: [TwitchyChat.ChatMessage] {
+        let filter = ChatFilter(keywords: model.personal.data.preferences.chatKeywordFilters,
+                                ignoredLogins: model.personal.data.preferences.chatIgnoredUsers)
+        return filter.isEmpty ? chat.messages : chat.messages.filter { filter.isVisible($0) }
     }
 }
-
 #Preview { ChannelDetail(selection: .init(login: "preview", name: "Preview channel")).environment(AppModel()) }
 
 #if os(macOS)

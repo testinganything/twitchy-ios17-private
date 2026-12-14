@@ -106,8 +106,21 @@ struct SettingsView: View {
                     Stepper("Font size: \(Int(personal.data.preferences.chatFontSize))", value: $personal.data.preferences.chatFontSize, in: 12...28)
                     #endif
                     Toggle("Show timestamps", isOn: $personal.data.preferences.timestamps)
+                    if personal.data.preferences.timestamps {
+                        Picker("Timestamp format", selection: $personal.data.preferences.chatTimestampFormat) {
+                            Text("Hour and minute").tag("short")
+                            Text("With seconds").tag("withSeconds")
+                        }
+                    }
                     Toggle("Show emotes", isOn: $personal.data.preferences.emotes)
+                    Toggle("Highlight mentions of me", isOn: $personal.data.preferences.chatMentionHighlight)
                     Toggle("Automatically scroll to latest", isOn: $personal.data.preferences.autoscroll)
+                    TextField("Hide messages containing (comma separated)", text: Binding(
+                        get: { personal.data.preferences.chatKeywordFilters.joined(separator: ", ") },
+                        set: { personal.data.preferences.chatKeywordFilters = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }))
+                    TextField("Ignored users (comma separated logins)", text: Binding(
+                        get: { personal.data.preferences.chatIgnoredUsers.joined(separator: ", ") },
+                        set: { personal.data.preferences.chatIgnoredUsers = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty } }))
                 }
                 Section("Downloads") { Text("Stored: \(ByteCountFormatter.string(fromByteCount: model.downloads.storageBytes, countStyle: .file))"); Text("Authorized media only. Transfers stay local. Apple TV does not store offline downloads.").font(.caption).foregroundStyle(.secondary) }
                 Section("Appearance") { Toggle("Dark theme", isOn: $personal.data.preferences.darkTheme); Toggle("Reduce animations", isOn: $personal.data.preferences.reduceMotion) }

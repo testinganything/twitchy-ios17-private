@@ -17,12 +17,24 @@ No milestone claims parity for features whose underlying function is absent.
 - Remaining from M1 scope: animated rendering (ImageIO), provider toggles,
   disk cache, macOS chat renderer integration, zero-width overlay.
 
-## M2 — Chat model + renderer unification (priority 4 enabler)
-Extend ChatMessage (IDs, server timestamp, message_type, cheer, reply,
-reward, deleted state), discriminated EventSub union, one tokeniser +
-one message view across iOS/iPad/macOS, fragment-fixture tests.
-Then: timestamps done properly, colour contrast/random, size prefs,
-mention highlight, keyword/ignore filters, cheermotes.
+## M2 — Chat model + renderer unification ✅ implemented (this change)
+- ChatMessage extended: broadcaster/chatter IDs, message_type, cheer,
+  reply, channel-points reward ID, server timestamp (envelope metadata),
+  deleted state; all optional, legacy payloads still decode.
+- Discriminated EventSub payload: message / message_delete / clear /
+  clear_user_messages decode independently; unknown events no longer
+  fail the envelope. Delete/clear applied in ChatController but NOT
+  subscribed yet: moderator scopes unverified (M3).
+- One tokeniser (ChatTokeniser) + one ChatMessageView for iOS,
+  ChannelDetail and macOS; old Mobile/Mac/MessageFragments renderers
+  removed. Third-party emotes now render on macOS too.
+- Server timestamps with format pref; username colour deterministic
+  fallback + contrast clamp; own-mention + highlighted-message tint;
+  keyword/ignored-user filters with prefs + Settings UI (empty = off).
+- Cheermotes: fragment decode, Helix bits/cheermotes fetch, tier image.
+- Preferences decode old JSON tolerantly. Tests: ChatModelTests
+  (written, not run — no Swift toolchain here).
+- Remaining: size prefs, reply sending, delete/clear subscription.
 
 ## M3 — Chat depth (priority 4)
 Autocomplete + emote picker/recent emotes; replies; deleted/clear/notice

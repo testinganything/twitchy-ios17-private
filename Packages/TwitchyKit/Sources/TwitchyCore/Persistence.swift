@@ -48,14 +48,49 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var showChat = true
     public var chatFontSize = 15.0
     public var timestamps = false
+    /// "short" or "withSeconds" (ChatTimestampFormat raw values).
+    public var chatTimestampFormat = "short"
     public var emotes = true
     public var autoscroll = true
+    /// Highlight messages mentioning the signed-in login.
+    public var chatMentionHighlight = true
+    /// Local chat filters; empty = no filtering (previous behaviour).
+    public var chatKeywordFilters: [String] = []
+    public var chatIgnoredUsers: [String] = []
     public var reduceMotion = false
     public var preferredQuality = "auto"
     public var autoplay = false
     public var pictureInPicture = true
     public var retryPlayback = true
     public init() {}
+
+    // Tolerant decode: preferences saved by older builds (missing newer
+    // keys) load with defaults instead of failing the whole file.
+    enum CodingKeys: String, CodingKey {
+        case darkTheme, showChat, chatFontSize, timestamps, chatTimestampFormat
+        case emotes, autoscroll, chatMentionHighlight, chatKeywordFilters
+        case chatIgnoredUsers, reduceMotion, preferredQuality, autoplay
+        case pictureInPicture, retryPlayback
+    }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Preferences()
+        darkTheme = try container.decodeIfPresent(Bool.self, forKey: .darkTheme) ?? defaults.darkTheme
+        showChat = try container.decodeIfPresent(Bool.self, forKey: .showChat) ?? defaults.showChat
+        chatFontSize = try container.decodeIfPresent(Double.self, forKey: .chatFontSize) ?? defaults.chatFontSize
+        timestamps = try container.decodeIfPresent(Bool.self, forKey: .timestamps) ?? defaults.timestamps
+        chatTimestampFormat = try container.decodeIfPresent(String.self, forKey: .chatTimestampFormat) ?? defaults.chatTimestampFormat
+        emotes = try container.decodeIfPresent(Bool.self, forKey: .emotes) ?? defaults.emotes
+        autoscroll = try container.decodeIfPresent(Bool.self, forKey: .autoscroll) ?? defaults.autoscroll
+        chatMentionHighlight = try container.decodeIfPresent(Bool.self, forKey: .chatMentionHighlight) ?? defaults.chatMentionHighlight
+        chatKeywordFilters = try container.decodeIfPresent([String].self, forKey: .chatKeywordFilters) ?? defaults.chatKeywordFilters
+        chatIgnoredUsers = try container.decodeIfPresent([String].self, forKey: .chatIgnoredUsers) ?? defaults.chatIgnoredUsers
+        reduceMotion = try container.decodeIfPresent(Bool.self, forKey: .reduceMotion) ?? defaults.reduceMotion
+        preferredQuality = try container.decodeIfPresent(String.self, forKey: .preferredQuality) ?? defaults.preferredQuality
+        autoplay = try container.decodeIfPresent(Bool.self, forKey: .autoplay) ?? defaults.autoplay
+        pictureInPicture = try container.decodeIfPresent(Bool.self, forKey: .pictureInPicture) ?? defaults.pictureInPicture
+        retryPlayback = try container.decodeIfPresent(Bool.self, forKey: .retryPlayback) ?? defaults.retryPlayback
+    }
 }
 public struct WatchSession: Codable, Identifiable, Sendable, Equatable {
     public var id: UUID

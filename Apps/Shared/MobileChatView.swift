@@ -27,7 +27,9 @@ struct MobileChatView: View {
         #if DEBUG && targetEnvironment(simulator)
         if fixture { return MobileFixtures.messages }
         #endif
-        return chat.messages
+        let filter = ChatFilter(keywords: model.personal.data.preferences.chatKeywordFilters,
+                                ignoredLogins: model.personal.data.preferences.chatIgnoredUsers)
+        return filter.isEmpty ? chat.messages : chat.messages.filter { filter.isVisible($0) }
     }
     private var authorized: Bool { fixture || model.auth.session?.scopes.contains("user:read:chat") == true }
     var body: some View {
@@ -37,7 +39,9 @@ struct MobileChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 9) {
                         ForEach(messages) { message in
-                            MobileChatMessage(chat: chat, message: message, timestamp: received[message.id] ?? .now)
+                            ChatMessageView(message: message, receivedAt: received[message.id] ?? .now,
+                                            badgeImages: chat.badgeImages, catalog: chat.emoteCatalog,
+                                            cheermoteImage: { chat.cheermoteImage(prefix: $0, bits: $1) })
                                 .id(message.id).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 12)
@@ -105,84 +109,6 @@ struct MobileChatView: View {
             if await chat.send(api: api, broadcasterID: id, userID: session.userID, text: message), text == message { text = "" }
             sending = false
         }
-    }
-}
-private struct MobileChatMessage: View {
-    let chat: ChatController
-    @Environment(AppModel.self) private var model
-    let message: ChatMessage
-    let timestamp: Date
-    var body: some View {
-        MobileChatFlow(spacing: 2) {
-            if model.personal.data.preferences.timestamps {
-                Text(timestamp.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.tertiary).padding(.trailing, 3)
-            }
-            ForEach(message.badges, id: \.setId) { badge in
-                if let url = chat.badgeImages["\(badge.setId)/\(badge.id)"] {
-                    AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }
-                        .frame(width: 17, height: 17).accessibilityLabel(badge.setId)
-                }
-            }
-            Text(message.chatterUserName + ":").fontWeight(.semibold).foregroundStyle(usernameColor).padding(.trailing, 2)
-            if model.personal.data.preferences.emotes, !message.message.fragments.isEmpty {
-                ForEach(Array(message.message.fragments.enumerated()), id: \.offset) { _, fragment in
-                    if let emote = fragment.emote, let url = URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(emote.id)/default/dark/1.0") {
-                        AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Text(fragment.text).font(.caption2) }
-                            .frame(width: 24, height: 24).accessibilityLabel(fragment.text)
-                    } else { words(fragment.text) }
-                }
-            } else { words(message.message.text) }
-        }
-        .font(.system(size: model.personal.data.preferences.chatFontSize))
-        .accessibilityElement(children: .ignore).accessibilityLabel(message.chatterUserName + ": " + message.message.text)
-    }
-    @ViewBuilder private func words(_ text: String) -> some View {
-        // Third-party emotes (7TV/BTTV/FFZ) render inline; Twitch native
-        // emotes arrive as fragments and are handled by the caller.
-        if model.personal.data.preferences.emotes, chat.emoteCatalog.count > 0 {
-            ForEach(Array(chat.emoteCatalog.tokenise(text).enumerated()), id: \.offset) { _, token in
-                switch token {
-                case .text(let value):
-                    ForEach(Array(value.split(separator: " ", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, word in Text(String(word) + " ") }
-                case .emote(let emote):
-                    if let url = emote.url(preferredScale: 2) {
-                        AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Text(emote.name).font(.caption2) }
-                            .frame(width: 24, height: 24).accessibilityLabel(emote.name)
-                    } else { Text(emote.name + " ") }
-                }
-            }
-        } else {
-            ForEach(Array(text.split(separator: " ", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, word in Text(String(word) + " ") }
-        }
-    }
-    private var usernameColor: Color {
-        let hex = message.color.replacingOccurrences(of: "#", with: "")
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return TwitchyTheme.highlight }
-        return Color(hex: value)
-    }
-}
-/// Inline badges, names, words and emotes wrap together instead of competing in an HStack.
-private struct MobileChatFlow: Layout {
-    let spacing: CGFloat
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 320
-        return CGSize(width: width, height: positions(width: width, subviews: subviews).height)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let layout = positions(width: bounds.width, subviews: subviews)
-        for (index, view) in subviews.enumerated() {
-            view.place(at: CGPoint(x: bounds.minX + layout.points[index].x, y: bounds.minY + layout.points[index].y), anchor: .topLeading, proposal: ProposedViewSize(width: min(bounds.width, view.sizeThatFits(.unspecified).width), height: nil))
-        }
-    }
-    private func positions(width: CGFloat, subviews: Subviews) -> (points: [CGPoint], height: CGFloat) {
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        var points: [CGPoint] = []
-        for view in subviews {
-            let size = view.sizeThatFits(ProposedViewSize(width: min(width, view.sizeThatFits(.unspecified).width), height: nil))
-            if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
-            points.append(CGPoint(x: x, y: y)); x += size.width + spacing; rowHeight = max(rowHeight, size.height)
-        }
-        return (points, y + rowHeight)
     }
 }
 #endif

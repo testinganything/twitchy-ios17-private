@@ -28,6 +28,31 @@ public struct Clip: Codable, Sendable, Identifiable { public var id: String; pub
 public struct ChannelInfo: Codable, Sendable { public var broadcasterId: String; public var broadcasterLogin: String; public var broadcasterName: String; public var gameName: String; public var title: String }
 public struct Emote: Codable, Sendable, Identifiable { public var id: String; public var name: String; public var images: Images; public struct Images: Codable, Sendable { public var url1x: String; public var url2x: String; public var url4x: String; enum CodingKeys: String, CodingKey { case url1x = "url1X", url2x = "url2X", url4x = "url4X" } } }
 public struct BadgeSet: Codable, Sendable { public var setId: String; public var versions: [Version]; public struct Version: Codable, Sendable { public var id: String; public var imageUrl1x: String; public var title: String; enum CodingKeys: String, CodingKey { case id, title; case imageUrl1x = "imageUrl1X" } } }
+/// Helix `bits/cheermotes` entry: tiers carry animated/static image sets.
+public struct Cheermote: Codable, Sendable {
+    public var prefix: String; public var tiers: [Tier]; public var type: String?
+    public struct Tier: Codable, Sendable {
+        public var minBits: Int; public var id: String; public var color: String?
+        public var images: Images
+        public struct Images: Codable, Sendable {
+            public var dark: Scales; public var light: Scales?
+            public struct Scales: Codable, Sendable {
+                public var animated: [String: String]?; public var static: [String: String]?
+                enum CodingKeys: String, CodingKey { case animated, `static` }
+            }
+        }
+    }
+    /// Image URL for a cheer amount: highest tier at or below `bits`,
+    /// dark animated preferred, then dark static.
+    public func imageURL(bits: Int, scale: String = "2") -> URL? {
+        guard let tier = tiers.filter({ $0.minBits <= bits }).max(by: { $0.minBits < $1.minBits })
+                ?? tiers.min(by: { $0.minBits < $1.minBits }) else { return nil }
+        let dark = tier.images.dark
+        if let value = dark.animated?[scale] ?? dark.animated?["1"] { return URL(string: value) }
+        if let value = dark.static?[scale] ?? dark.static?["1"] { return URL(string: value) }
+        return nil
+    }
+}
 public struct Subscription: Codable, Sendable { public var broadcasterId: String; public var tier: String; public var isGift: Bool }
 public struct ChatSendResult: Codable, Sendable { public var messageId: String; public var isSent: Bool; public var dropReason: DropReason?; public struct DropReason: Codable, Sendable { public var code: String; public var message: String } }
 
@@ -120,6 +145,10 @@ public actor TwitchAPIClient {
         return items.filter { $0.creationDate >= start && $0.creationDate < end }
     }
     public func emotes(broadcasterID: String? = nil) async throws -> Page<Emote> { if let id = broadcasterID { return try await get(Emote.self, "chat/emotes", ["broadcaster_id": id]) }; return try await get(Emote.self, "chat/emotes/global") }
+    public func cheermotes(broadcasterID: String? = nil) async throws -> Page<Cheermote> {
+        if let id = broadcasterID { return try await get(Cheermote.self, "bits/cheermotes", ["broadcaster_id": id]) }
+        return try await get(Cheermote.self, "bits/cheermotes")
+    }
     public func badges(broadcasterID: String? = nil) async throws -> Page<BadgeSet> { if let id = broadcasterID { return try await get(BadgeSet.self, "chat/badges", ["broadcaster_id": id]) }; return try await get(BadgeSet.self, "chat/badges/global") }
     public func subscription(broadcasterID: String, userID: String) async throws -> Page<Subscription> { try await get(Subscription.self, "subscriptions/user", ["broadcaster_id": broadcasterID, "user_id": userID]) }
     public func subscribeChat(sessionID: String, broadcasterID: String, userID: String) async throws {
