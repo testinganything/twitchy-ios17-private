@@ -47,6 +47,18 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
     public var qualityLabel: String { session?.qualityLabel(requested: quality) ?? (quality == "auto" ? "Best" : quality) }
     public private(set) var isPaused = true
     public private(set) var isMuted = false
+    /// M4 controls. Rate is applied through AVPlayer (sync authority);
+    /// no rate nudges for latency (M1 policy unchanged).
+    public private(set) var speed = 1.0
+    public private(set) var volume = 1.0
+    public private(set) var audioOnly = false
+    /// True when audio-only could not select an audio variant, so video
+    /// segments still download; UI must state this honestly.
+    public private(set) var audioOnlyDownloadsVideo = false
+    private var qualityBeforeAudioOnly: String?
+    public private(set) var sleepTimer = SleepTimerState()
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var endNotification: (any NSObjectProtocol)?
     public var pictureInPictureActive = false
     public private(set) var failureIsRetryable = false
     @ObservationIgnored public var resolveClient: ((PlaybackRequest, UUID?) async throws -> StreamingSourceClient)?
@@ -94,11 +106,69 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
             if let target = livePolicy.resumeDecision(for: healthSample(elapsed: ProcessInfo.processInfo.systemUptime - policyStartUptime, advancing: false)) {
                 player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
             }
-            player.play(); isPaused = false
+            playAtSpeed(); isPaused = false
         }
         else { player.pause(); isPaused = true }
     }
     public func toggleMute() { player.isMuted.toggle(); isMuted = player.isMuted }
+    /// Play honouring the user's speed. Live speed ≠1 drifts from the
+    /// live edge; UI offers seek-to-live rather than silently correcting.
+    public func playAtSpeed() { player.rate = Float(speed) }
+    public func setSpeed(_ value: Double) {
+        speed = PlaybackSpeed.normalized(value)
+        if player.timeControlStatus != .paused { player.rate = Float(speed) }
+    }
+    public func setVolume(_ value: Double) {
+        volume = min(1, max(0, value)); player.volume = Float(volume)
+        if volume > 0, player.isMuted { player.isMuted = false; isMuted = false }
+    }
+    /// Seek to the seekable-range end (live edge) at normal speed.
+    public func seekToLive() {
+        guard let range = player.currentItem?.seekableTimeRanges.last?.timeRangeValue else { return }
+        let end = CMTimeGetSeconds(CMTimeAdd(range.start, range.duration))
+        guard end.isFinite else { return }
+        setSpeed(1)
+        player.seek(to: CMTime(seconds: max(0, end - 1), preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
+        playAtSpeed(); isPaused = false
+    }
+    /// Audio-only: prefer the source's audio variant (proxy playlists
+    /// expose "Audio only"); otherwise hide video in UI and flag that
+    /// video still downloads. Never claims bandwidth savings it lacks.
+    public func setAudioOnly(_ enabled: Bool) async {
+        guard enabled != audioOnly else { return }
+        audioOnly = enabled
+        if enabled {
+            if qualities.contains("Audio only") {
+                qualityBeforeAudioOnly = quality; audioOnlyDownloadsVideo = false
+                await changeQuality("Audio only")
+            } else { audioOnlyDownloadsVideo = true }
+        } else {
+            audioOnlyDownloadsVideo = false
+            if let previous = qualityBeforeAudioOnly { qualityBeforeAudioOnly = nil; await changeQuality(previous) }
+        }
+    }
+    public func startSleepTimer(_ option: SleepTimerOption) {
+        sleepTask?.cancel(); sleepTask = nil
+        sleepTimer.start(option)
+        guard let deadline = sleepTimer.deadline else { return }
+        sleepTask = Task { [weak self] in
+            let delay = max(0, deadline.timeIntervalSinceNow)
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, sleepTimer.shouldFire() else { return }
+            sleepTimer.cancel(); player.pause(); isPaused = true
+        }
+    }
+    public func cancelSleepTimer() { sleepTask?.cancel(); sleepTask = nil; sleepTimer.cancel() }
+    private func observeItemEnd(_ item: AVPlayerItem) {
+        if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
+        endNotification = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, sleepTimer.firesAtMediaEnd else { return }
+                sleepTimer.cancel(); player.pause(); isPaused = true
+            }
+        }
+    }
     public func startOffline(url: URL, type: String, contentID: String, expectedDuration: Double? = nil) async {
         guard !Task.isCancelled else { return }
         let current = UUID()
@@ -122,7 +192,7 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
             #endif
-            state = .buffering; player.replaceCurrentItem(with: item); player.play()
+            state = .buffering; player.replaceCurrentItem(with: item); observeItemEnd(item); player.volume = Float(volume); playAtSpeed()
         } catch { if generation == current { state = .failed; self.error = error.localizedDescription } }
     }
     public func start(client: StreamingSourceClient? = nil, request: PlaybackRequest, failedSourceID: UUID? = nil, recovering: Bool = false) async {
@@ -178,14 +248,14 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
             let item = AVPlayerItem(url: playableURL)
             // Zero lets AVFoundation choose a buffer suited to the source HLS.
             item.preferredForwardBufferDuration = 0
-            observeItem(item, generationID: current)
-            player.replaceCurrentItem(with: item)
+            observeItem(item, generationID: current); observeItemEnd(item)
+            player.replaceCurrentItem(with: item); player.volume = Float(volume)
             #if os(iOS) || os(tvOS)
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
             #endif
             pictureInPictureActive = recovering ? hadPiP : false
-            if [.buffering, .playing].contains(state), !(recovering && wasPaused) { player.play() }
+            if [.buffering, .playing].contains(state), !(recovering && wasPaused) { playAtSpeed() }
             startWatchdog(generationID: current)
         } catch is CancellationError { if generation == current { state = .idle } }
         catch { if generation == current, !Task.isCancelled {
@@ -209,9 +279,9 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
             quality = value; request.requestedQuality = value; self.request = request
             // Keep the provider and player; re-resolve on Retry if the signed URL expires.
             let item = AVPlayerItem(url: url)
-            observeItem(item, generationID: generation)
+            observeItem(item, generationID: generation); observeItemEnd(item)
             player.replaceCurrentItem(with: item)
-            if !paused { player.play() }
+            if !paused { playAtSpeed() }
             startWatchdog(generationID: generation)
             return
         }
@@ -324,6 +394,7 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
     public func stop() async { await reset(nextState: .idle, generationID: UUID()) }
     private func reset(nextState: PlayerState, generationID: UUID, preservePresentation: Bool = false) async {
         generation = generationID; recoveryTask?.cancel(); recoveryTask = nil; watchdog?.cancel(); watchdog = nil
+        if !preservePresentation { cancelSleepTimer(); audioOnly = false; audioOnlyDownloadsVideo = false; qualityBeforeAudioOnly = nil }
         if !preservePresentation { pictureInPictureActive = false }
         #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = false

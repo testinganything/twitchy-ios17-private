@@ -13,6 +13,8 @@ struct MobilePlaybackOverlay: View {
     @State private var downloadNotice: String?
     @State private var preparingDownload = false
     @State private var showingProxySettings = false
+    @State private var showingDiagnostics = false
+    private func visible(_ button: PlayerButtonID) -> Bool { PlayerButtonVisibility.isVisible(button, hidden: model.personal.data.preferences.hiddenPlayerButtons) }
     var body: some View {
         let mobile = model.mobile
         GeometryReader { geometry in
@@ -67,6 +69,23 @@ struct MobilePlaybackOverlay: View {
                 ProxySettingsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingProxySettings = false } } }
             }
         }
+        .sheet(isPresented: $showingDiagnostics) {
+            NavigationStack {
+                List {
+                    ForEach(Array(DiagnosticsFormatter.rows(state: model.playback.state.rawValue,
+                                                      liveDistance: model.playback.liveDistanceSeconds,
+                                                      latency: model.playback.estimatedLatencySeconds,
+                                                      stalls: model.playback.stallEpisodeCount,
+                                                      source: model.playback.providerName,
+                                                      quality: model.playback.qualityLabel).enumerated()), id: \.offset) { _, row in
+                        HStack { Text(row.0); Spacer(); Text(row.1).foregroundStyle(.secondary) }
+                    }
+                    Section { Text("Live distance is seconds behind the seekable-range end; estimated latency uses program-date-time when the playlist provides it. AVPlayer owns A/V sync; no rate nudges are applied.")
+                        .font(.caption).foregroundStyle(.secondary) }
+                }.navigationTitle("Playback diagnostics")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingDiagnostics = false } } }
+            }
+        }
         .task(id: mobile.identity) { await mobile.loadWatchingProfile() }
         .onChange(of: mobile.identity) { _, _ in controlsVisible = true; panel = model.personal.data.preferences.showChat ? "Chat" : "Details" }
         .onChange(of: mobile.presentation) { _, _ in controlsVisible = true }
@@ -96,6 +115,19 @@ struct MobilePlaybackOverlay: View {
                 VStack(spacing: 8) { Image(systemName: "pip.fill").font(.title); Text("Playing in Picture in Picture").font(.subheadline) }
                     .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
             }
+            if model.playback.audioOnly {
+                VStack(spacing: 10) {
+                    RemoteImage(model.mobile.thumbnailURL ?? model.mobile.avatar, symbol: "music.note")
+                        .frame(width: 120, height: 68).clipShape(RoundedRectangle(cornerRadius: 8))
+                    Text(model.mobile.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(model.playback.audioOnlyDownloadsVideo
+                         ? "Audio only — this source has no audio variant, so video still downloads."
+                         : "Audio only").font(.caption).foregroundStyle(.secondary)
+                }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+            }
+            if model.mobile.fullscreen, model.personal.data.preferences.chatOverlay, visible(.chatOverlay) {
+                HStack { Spacer(); MobileChatView().frame(width: 320).background(.black.opacity(0.45)) }
+            }
             if controlsVisible || model.playback.isPaused || model.playback.state != .playing {
                 LinearGradient(colors: [.black.opacity(0.6), .clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
                 VStack {
@@ -104,7 +136,7 @@ struct MobilePlaybackOverlay: View {
                             if model.mobile.fullscreen { model.mobile.toggleFullscreen() } else { model.mobile.collapse() }
                         }
                         Spacer()
-                        if model.mobile.pipEnabled, AVPictureInPictureController.isPictureInPictureSupported() {
+                        if visible(.pictureInPicture), model.mobile.pipEnabled, AVPictureInPictureController.isPictureInPictureSupported() {
                             playerButton("pip.enter", label: "Picture in Picture", identifier: "watch.pip") { model.mobile.surface.togglePiP() }.disabled(!model.mobile.pipPossible)
                         }
                         AirPlayPicker().frame(width: 44, height: 44).accessibilityLabel("AirPlay")
@@ -113,15 +145,78 @@ struct MobilePlaybackOverlay: View {
                             if let notice = model.playback.fallbackNotice { Text(notice) }
                             Button("Best") { model.mobile.changeQuality("auto") }
                             ForEach(model.playback.qualities.filter { $0 != "auto" }, id: \.self) { quality in Button(quality) { model.mobile.changeQuality(quality) } }
+                            if visible(.quality) {
+                                // Quality entries above; label kept for discoverability.
+                            }
+                            if visible(.speed) {
+                                Menu("Speed · " + PlaybackSpeed.label(model.playback.speed)) {
+                                    ForEach(PlaybackSpeed.options, id: \.self) { speed in
+                                        Button(PlaybackSpeed.label(speed)) {
+                                            model.personal.data.preferences.playbackSpeed = speed
+                                            model.playback.setSpeed(speed)
+                                        }
+                                    }
+                                    if model.mobile.selection?.contentType == "live", model.playback.speed != 1 {
+                                        Text("Speed ≠ 1× drifts from live edge")
+                                        Button("Return to live") { model.playback.seekToLive() }
+                                    }
+                                }
+                            }
+                            if visible(.sleepTimer) {
+                                Menu(model.playback.sleepTimer.countdownLabel() ?? "Sleep timer") {
+                                    ForEach(SleepTimerOption.allCases, id: \.self) { option in
+                                        Button(option.label) {
+                                            if option == .off { model.playback.cancelSleepTimer() }
+                                            else { model.playback.startSleepTimer(option) }
+                                        }
+                                    }
+                                }
+                            }
+                            if visible(.audioOnly) {
+                                Button(model.playback.audioOnly ? "Show video" : "Audio only",
+                                       systemImage: model.playback.audioOnly ? "video" : "music.note") {
+                                    Task { await model.playback.setAudioOnly(!model.playback.audioOnly) }
+                                }
+                            }
+                            if visible(.aspect) {
+                                Button(model.personal.data.preferences.videoFill ? "Fit video" : "Fill video",
+                                       systemImage: "rectangle.arrowtriangle.2.inward") {
+                                    model.personal.data.preferences.videoFill.toggle()
+                                    model.mobile.surface.setFill(model.personal.data.preferences.videoFill)
+                                }
+                            }
+                            if visible(.chatOverlay) {
+                                Button(model.personal.data.preferences.chatOverlay ? "Hide chat overlay" : "Chat overlay (fullscreen)",
+                                       systemImage: "bubble.left.and.bubble.right") {
+                                    model.personal.data.preferences.chatOverlay.toggle()
+                                }
+                            }
+                            if visible(.diagnostics) {
+                                Button("Playback diagnostics", systemImage: "waveform.path.ecg") { showingDiagnostics = true }
+                            }
                             Button(model.playback.isMuted ? "Unmute" : "Mute", systemImage: model.playback.isMuted ? "speaker.wave.2" : "speaker.slash") { model.playback.toggleMute() }
                         } label: { Image(systemName: "gearshape").frame(width: 44, height: 44) }.accessibilityLabel("Playback options")
                     }
                     Spacer(minLength: 4)
                     playbackCenter
                     Spacer(minLength: 4)
+                    HStack(spacing: 8) {
+                        Image(systemName: model.playback.isMuted || model.playback.volume == 0 ? "speaker.slash" : "speaker.wave.2").font(.caption)
+                        Slider(value: Binding(get: { model.playback.volume }, set: {
+                            model.playback.setVolume($0); model.personal.data.preferences.playerVolume = $0
+                        }), in: 0...1).frame(width: 110).tint(.white).accessibilityLabel("Volume")
+                        if let countdown = model.playback.sleepTimer.countdownLabel() {
+                            Button(countdown + " ✕") { model.playback.cancelSleepTimer() }
+                                .font(.caption).accessibilityLabel("Cancel sleep timer")
+                        }
+                        Spacer()
+                    }
                     HStack {
                         if model.mobile.selection?.contentType == "live" {
-                            Label("LIVE", systemImage: "circle.fill").font(.caption.bold()).foregroundStyle(model.playback.state == .playing ? TwitchyTheme.live : .white)
+                            Button { model.playback.seekToLive() } label: {
+                                Label(DiagnosticsFormatter.liveDistanceLabel(model.playback.liveDistanceSeconds), systemImage: "circle.fill")
+                                    .font(.caption.bold()).foregroundStyle(model.playback.state == .playing ? TwitchyTheme.live : .white)
+                            }.buttonStyle(.plain).accessibilityLabel("Seek to live edge")
                         } else { MobilePlaybackTimeline() }
                         Spacer(minLength: 12)
                         Text(model.playback.qualityLabel).font(.caption.weight(.medium))
@@ -190,6 +285,9 @@ struct MobilePlaybackOverlay: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.mobile.selection?.name ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             if !model.mobile.category.isEmpty { Text(model.mobile.category).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            if let viewers = model.mobile.viewerCount {
+                                Label("\(viewers.formatted()) viewers", systemImage: "person.2").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }.buttonStyle(.plain).accessibilityLabel("Open channel")

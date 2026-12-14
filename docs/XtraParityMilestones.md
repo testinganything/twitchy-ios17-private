@@ -58,11 +58,23 @@ No milestone claims parity for features whose underlying function is absent.
 - Remaining: @-mention completion, zero-width overlay, disk cache,
   7TV event-API cosmetics/live sets, device verification.
 
-## M4 — Player controls & background (priorities 1–3, 7)
-Speed, sleep timer, aspect/zoom, volume, scrubber, seek-to-live button,
-audio-only, background audio + Now Playing/remote commands, PiP device
-verification, viewer count, chat overlay prefs, customisable player
-buttons/menu. Stall/latency instrumentation surfaced in a diagnostics view.
+## M4 — Player controls & background (priorities 1–3, 7) ✅ implemented (this change)
+- Speed (0.5–2×, persisted; live drift warning + return-to-live), sleep
+  timer (15/30/45/60/end-of-media, countdown + cancel), fill/fit toggle,
+  volume slider + existing mute, existing scrubber kept, seek-to-live
+  button showing M1 live distance, quality menu kept.
+- Audio-only: selects the proxy "Audio only" variant when present;
+  otherwise hides video and UI states video still downloads.
+- Background audio: pref (default on) replaces pause-after-1.5s;
+  AVAudioSession .playback + UIBackgroundModes audio already present.
+  Now Playing info + remote commands (play/pause/skip/seek).
+  PiP/background/Now Playing: implemented-unverified-device.
+- Viewer count from Helix streams in watch details; fullscreen chat
+  overlay pref; diagnostics sheet surfacing M1 metrics; customisable
+  player buttons (Settings > Playback > Player buttons).
+- Tests: M4PlayerTests (written, not run — no Swift toolchain here).
+- Remaining: device verification of PiP/background/Now Playing,
+  macOS/tvOS player-control parity, viewer list (API limitation).
 
 ## M5 — VOD/clips depth (priority 5)
 Chapters, bookmarks with timestamps, clip/VOD search, followed VODs,

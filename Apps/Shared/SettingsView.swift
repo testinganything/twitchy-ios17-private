@@ -85,6 +85,29 @@ struct SettingsView: View {
                     Toggle("Autoplay when opening a channel", isOn: $personal.data.preferences.autoplay)
                     Toggle("Picture in Picture", isOn: $personal.data.preferences.pictureInPicture)
                     Toggle("Retry playback after an interruption", isOn: $personal.data.preferences.retryPlayback)
+                    Picker("Playback speed", selection: $personal.data.preferences.playbackSpeed) {
+                        ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0], id: \.self) { speed in
+                            Text(speed == 1 ? "1×" : String(format: "%g×", speed)).tag(speed)
+                        }
+                    }
+                    Toggle("Background audio", isOn: $personal.data.preferences.backgroundAudio)
+                    Text("Keep audio playing when the app is backgrounded and Picture in Picture is unavailable. Turning this off pauses playback shortly after backgrounding.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Chat overlay in fullscreen", isOn: $personal.data.preferences.chatOverlay)
+                    Toggle("Fill video (crop to screen)", isOn: $personal.data.preferences.videoFill)
+                    NavigationLink("Player buttons") {
+                        List {
+                            ForEach(["speed", "sleepTimer", "audioOnly", "pictureInPicture", "quality", "aspect", "chatOverlay", "diagnostics"], id: \.self) { raw in
+                                Toggle(["speed": "Playback speed", "sleepTimer": "Sleep timer", "audioOnly": "Audio only", "pictureInPicture": "Picture in Picture", "quality": "Quality", "aspect": "Fill / fit", "chatOverlay": "Chat overlay", "diagnostics": "Diagnostics"][raw] ?? raw, isOn: Binding(
+                                    get: { !personal.data.preferences.hiddenPlayerButtons.contains(raw) },
+                                    set: { shown in
+                                        personal.data.preferences.hiddenPlayerButtons = shown
+                                            ? personal.data.preferences.hiddenPlayerButtons.filter { $0 != raw }
+                                            : personal.data.preferences.hiddenPlayerButtons + [raw]
+                                    }))
+                            }
+                        }.navigationTitle("Player buttons")
+                    }
                 }
                 #if os(macOS)
                 Section("Discord") {

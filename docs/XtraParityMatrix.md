@@ -75,20 +75,20 @@ tokeniser + one message view across iOS/ChannelDetail/macOS. Tests written
 |---|---|---|---|---|
 | Live/VOD/clip playback | Partial | AVPlayer via configured source/proxy only; no built-in Twitch extraction | ExoPlayer + GQL tokens | Source architecture retained (see E) |
 | Quality selection | Partial | Menu quality; proxy variant replaces item | player quality dialogs | preferredPeakBitRate for ABR where applicable |
-| Playback speed | Missing | No rate control | player menu | AVPlayer rate (VOD; live limited) |
+| Playback speed | **Implemented M4** | 0.5–2× menu + persisted pref; live drift warning + return-to-live | player menu | Device verification |
 | Seeking/timeline | Partial | ±10s VOD; no scrubber chapters | seekbar, chapters | Scrubber + chapters (API) |
 | Live-edge behaviour | **Improved M1** (was Missing) | LivePlaybackPolicy: distance measurement, bounded seek-to-edge, resume seek | live offset/catch-up prefs | Tune thresholds from device data |
 | Stall/freeze recovery | **Improved M1** (was Partial: 25s watchdog) | Stall tracker, seek-before-reload, metrics; bounded recovery existed | buffer prefs | Instrument stall frequency/duration on device |
 | A/V sync | Already (delegated) | AVPlayer single pipeline; policy never touches rate/rendering | ExoPlayer | Preserve; measure offset/drift in device tests |
 | Latency | Partial | PDT latency + live distance now measured (M1); no playlist rewriting | low-latency modes | Hyper-style rewriting = separate experimental milestone, default off |
-| Audio-only | Missing | — | audio-only mode | Audio rendition selection / video track disable |
-| PiP | Partial | Implemented, unverified on device; background pauses if PiP fails | PiP | Device verification |
-| Background audio | Partial/Missing | Pauses on background without PiP | background audio prefs | AVAudioSession + background mode + Now Playing |
+| Audio-only | **Implemented M4** | Selects proxy "Audio only" variant when present; else hides video, UI states video still downloads | audio-only mode | Server-source audio variant |
+| PiP | Partial | Implemented, unverified on device (M4: background-audio pref covers PiP failure) | PiP | Device verification |
+| Background audio | **Implemented M4, unverified-device** | Pref default on; AVAudioSession .playback + audio background mode (already in Info.plist) + Now Playing/remote commands | background audio prefs | Device verification |
 | Subtitles | Missing | No legible-rendition handling | subtitles menu | AVPlayer legible media selection if HLS carries it |
-| Sleep timer | Missing | — | SleepTimerDialog | Timer + pause |
+| Sleep timer | **Implemented M4** | 15/30/45/60/end-of-media, countdown + cancel, pauses | SleepTimerDialog | — |
 | Mini-player/fullscreen | Partial | Minimise/fullscreen exist; not freely movable | miniplayer prefs | Draggable miniplayer |
-| Viewer count/list | Partial | Count in metadata; no list | PlayerViewerListDialog | Helix chatters (scope limits) |
-| Chat overlay/layout | Partial | Side/below chat; no overlay opacity/width prefs | chat overlay prefs | Overlay mode + prefs |
+| Viewer count/list | Partial | Count wired into watch details (M4, Helix streams); no list | PlayerViewerListDialog | Helix chatters (scope limits) |
+| Chat overlay/layout | Partial | Fullscreen overlay pref (M4); no opacity/width prefs | chat overlay prefs | Opacity/width prefs |
 | Resume positions/history | Already | Resume + watch history + interests ranking | positions | — |
 | Bookmarks in player | Missing | — | bookmark button | See A bookmarks |
 | No restart on navigation | Partial | Controller retained; quality change replaces item/session | — | Preserve item across quality/nav where possible |

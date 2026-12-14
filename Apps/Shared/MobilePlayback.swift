@@ -4,6 +4,7 @@ import AVKit
 import TwitchyCore
 import TwitchyPlayback
 import TwitchySources
+import MediaPlayer
 
 /// iOS playback belongs to the app, never to a channel page or a presentation.
 @MainActor @Observable final class MobilePlaybackCoordinator {
@@ -22,6 +23,8 @@ import TwitchySources
     var inBackground = false
     var pipActivationCount = 0
     var pipPossible = false
+    var viewerCount: Int?
+    @ObservationIgnored private var remoteCommandsConfigured = false
     @ObservationIgnored lazy var surface = MobilePlayerSurface(owner: self, player: model.playback.player)
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
@@ -46,6 +49,10 @@ import TwitchySources
         model.offlineDownload = nil
         presentation = .watch
         surface.configure(automaticPiP: pipEnabled)
+        surface.setFill(model.personal.data.preferences.videoFill)
+        model.playback.setSpeed(model.personal.data.preferences.playbackSpeed)
+        model.playback.setVolume(model.personal.data.preferences.playerVolume)
+        configureRemoteCommands(); updateNowPlaying()
         // Opening the same content is a presentation change, including while it is loading.
         if let current = selection, current.login == channel.login, current.contentType == type, current.contentID == id,
            sourceID == model.sources.activeID, sourceURL == model.sources.selected?.baseURL,
@@ -96,6 +103,10 @@ import TwitchySources
     func expand() {
         presentation = .watch
         surface.configure(automaticPiP: pipEnabled)
+        surface.setFill(model.personal.data.preferences.videoFill)
+        model.playback.setSpeed(model.personal.data.preferences.playbackSpeed)
+        model.playback.setVolume(model.personal.data.preferences.playerVolume)
+        configureRemoteCommands(); updateNowPlaying()
         if model.playback.pictureInPictureActive { surface.pip?.stopPictureInPicture() }
         connectChat()
     }
@@ -119,7 +130,7 @@ import TwitchySources
         savePosition(); generation = UUID(); playbackTask?.cancel(); playbackTask = nil
         retryTask?.cancel(); retryTask = nil; backgroundTask?.cancel(); backgroundTask = nil
         surface.configure(automaticPiP: false); surface.pip?.stopPictureInPicture()
-        selection = nil; model.offlineDownload = nil; error = nil; recovering = false; isComposing = false; presentation = .mini; disconnectChat()
+        selection = nil; viewerCount = nil; MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; model.offlineDownload = nil; error = nil; recovering = false; isComposing = false; presentation = .mini; disconnectChat()
         model.playback.player.pause()
         let stoppedGeneration = generation
         playbackTask = Task { [weak self] in
@@ -168,12 +179,19 @@ import TwitchySources
         }
     }
     func loadWatchingProfile() async {
-        guard !model.isOfflinePlayback, avatar == nil, let channel = selection, let api = model.api else { return }
+        guard !model.isOfflinePlayback, let channel = selection, let api = model.api else { return }
         let current = generation
         do {
-            let profile = try await api.users(logins: [channel.login]).data.first
-            guard !Task.isCancelled, generation == current, let profile else { return }
-            avatar = URL(string: profile.profileImageUrl); selection?.broadcasterID = profile.id; connectChat()
+            if avatar == nil {
+                let profile = try await api.users(logins: [channel.login]).data.first
+                guard !Task.isCancelled, generation == current else { return }
+                if let profile { avatar = URL(string: profile.profileImageUrl); selection?.broadcasterID = profile.id; connectChat() }
+            }
+            if channel.contentType == "live" {
+                let stream = try await api.streams(login: channel.login).data.first
+                guard !Task.isCancelled, generation == current else { return }
+                viewerCount = stream?.viewerCount
+            }
         } catch { /* Optional channel metadata never interrupts playback. */ }
     }
     func savePosition() {
@@ -192,7 +210,13 @@ import TwitchySources
     private func disconnectChat() { chatKey = nil; model.chat.disconnect() }
     func enterBackground() {
         inBackground = true; savePosition(); disconnectChat(); backgroundTask?.cancel()
-        // Give AVKit its automatic PiP transition. Do not delete the source session.
+        updateNowPlaying()
+        // Background audio (pref, default on): AVAudioSession .playback is
+        // configured by PlaybackController and UIBackgroundModes includes
+        // audio, so keep playing when PiP does not start. Device behaviour
+        // is implemented-unverified. Pref off restores pause-after-1.5s,
+        // which exists to give AVKit its automatic PiP transition.
+        guard !model.personal.data.preferences.backgroundAudio else { return }
         backgroundTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
             guard let self, inBackground, !model.playback.pictureInPictureActive else { return }
@@ -200,10 +224,58 @@ import TwitchySources
             player.pause()
         }
     }
+    /// Now Playing + remote commands (lock screen / Control Centre).
+    /// Implemented-unverified on device.
+    func configureRemoteCommands() {
+        guard !remoteCommandsConfigured else { return }
+        remoteCommandsConfigured = true
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.model.playback.playAtSpeed(); self?.updateNowPlaying() }; return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.player.pause(); self?.updateNowPlaying() }; return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.model.playback.togglePlayPause(); self?.updateNowPlaying() }; return .success
+        }
+        center.skipForwardCommand.preferredIntervals = [15]
+        center.skipBackwardCommand.preferredIntervals = [15]
+        center.skipForwardCommand.addTarget { [weak self] _ in self?.skip(15) ?? .commandFailed }
+        center.skipBackwardCommand.addTarget { [weak self] _ in self?.skip(-15) ?? .commandFailed }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            Task { @MainActor in
+                await self?.player.seek(to: CMTime(seconds: event.positionTime, preferredTimescale: 600))
+                self?.updateNowPlaying()
+            }
+            return .success
+        }
+    }
+    private func skip(_ offset: Double) -> MPRemoteCommandHandlerStatus {
+        Task { @MainActor in
+            let time = player.currentTime().seconds
+            guard time.isFinite else { return }
+            await player.seek(to: CMTime(seconds: max(0, time + offset), preferredTimescale: 600))
+            updateNowPlaying()
+        }
+        return .success
+    }
+    func updateNowPlaying() {
+        var info: [String: Any] = [MPMediaItemPropertyTitle: title.isEmpty ? (selection?.name ?? "Twitchy") : title,
+                                   MPMediaItemPropertyArtist: selection?.name ?? "",
+                                   MPNowPlayingInfoPropertyPlaybackRate: player.rate,
+                                   MPNowPlayingInfoPropertyElapsedPlaybackTime: player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0]
+        if let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        if selection?.contentType == "live" { info[MPNowPlayingInfoPropertyIsLiveStream] = true }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = selection == nil ? nil : info
+    }
     func enterForeground() {
         inBackground = false; backgroundTask?.cancel(); backgroundTask = nil
         if resumeAfterBackground, selection != nil { player.play() }
-        resumeAfterBackground = false; connectChat()
+        resumeAfterBackground = false; connectChat(); updateNowPlaying()
     }
     func pipChanged(active: Bool) {
         guard selection != nil || !active else { surface.pip?.stopPictureInPicture(); return }
@@ -239,6 +311,7 @@ import TwitchySources
         }
     }
     func configure(automaticPiP: Bool) { self.automaticPiP = automaticPiP; preparePiP(); pip?.canStartPictureInPictureAutomaticallyFromInline = automaticPiP }
+    func setFill(_ fill: Bool) { view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect }
     func togglePiP() {
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
         else if owner.pipEnabled { pip?.startPictureInPicture() }

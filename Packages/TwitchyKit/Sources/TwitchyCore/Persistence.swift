@@ -74,6 +74,19 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var autoplay = false
     public var pictureInPicture = true
     public var retryPlayback = true
+    /// M4 player controls. Speed snaps to PlaybackSpeed.options on use.
+    public var playbackSpeed = 1.0
+    public var playerVolume = 1.0
+    /// Keep audio playing in background (audio background mode is in
+    /// Info.plist; device behaviour unverified). Default on: the old
+    /// pause-after-1.5s behaviour was a PiP-transition workaround.
+    public var backgroundAudio = true
+    /// Show chat overlaid on fullscreen video instead of below it.
+    public var chatOverlay = false
+    /// Fill (crop) video instead of fit.
+    public var videoFill = false
+    /// PlayerButtonID raw values the user hid from player controls.
+    public var hiddenPlayerButtons: [String] = []
     public init() {}
 
     // Tolerant decode: preferences saved by older builds (missing newer
@@ -84,7 +97,8 @@ public struct Preferences: Codable, Sendable, Equatable {
         case chatIgnoredUsers, sevenTVEmotes, betterTTVEmotes, frankerFaceZEmotes
         case chatEmoteSize, chatBadgeSize, recentEmotes, animatedEmotes
         case reduceMotion, preferredQuality, autoplay
-        case pictureInPicture, retryPlayback
+        case pictureInPicture, retryPlayback, playbackSpeed, playerVolume
+        case backgroundAudio, chatOverlay, videoFill, hiddenPlayerButtons
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -111,6 +125,12 @@ public struct Preferences: Codable, Sendable, Equatable {
         autoplay = try container.decodeIfPresent(Bool.self, forKey: .autoplay) ?? defaults.autoplay
         pictureInPicture = try container.decodeIfPresent(Bool.self, forKey: .pictureInPicture) ?? defaults.pictureInPicture
         retryPlayback = try container.decodeIfPresent(Bool.self, forKey: .retryPlayback) ?? defaults.retryPlayback
+        playbackSpeed = min(2, max(0.5, try container.decodeIfPresent(Double.self, forKey: .playbackSpeed) ?? defaults.playbackSpeed))
+        playerVolume = min(1, max(0, try container.decodeIfPresent(Double.self, forKey: .playerVolume) ?? defaults.playerVolume))
+        backgroundAudio = try container.decodeIfPresent(Bool.self, forKey: .backgroundAudio) ?? defaults.backgroundAudio
+        chatOverlay = try container.decodeIfPresent(Bool.self, forKey: .chatOverlay) ?? defaults.chatOverlay
+        videoFill = try container.decodeIfPresent(Bool.self, forKey: .videoFill) ?? defaults.videoFill
+        hiddenPlayerButtons = try container.decodeIfPresent([String].self, forKey: .hiddenPlayerButtons) ?? defaults.hiddenPlayerButtons
     }
 }
 public struct WatchSession: Codable, Identifiable, Sendable, Equatable {
