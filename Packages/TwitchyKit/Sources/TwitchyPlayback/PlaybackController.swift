@@ -28,6 +28,16 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
     private var recoveryAttempts = 0
     @ObservationIgnored public var resolvePlayback: ((PlaybackRequest, Set<UUID>, Bool) async throws -> ResolvedPlayback)?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
+    /// Live health policy (stall/live-edge decisions). AVPlayer remains
+    /// the A/V sync authority; the policy only waits, seeks or reloads.
+    @ObservationIgnored public var livePolicy = LivePlaybackPolicy()
+    /// Seconds behind the seekable-range end (lower bound on latency).
+    public private(set) var liveDistanceSeconds: Double?
+    /// Program-date-time latency estimate, when the playlist provides it.
+    public private(set) var estimatedLatencySeconds: Double?
+    /// Distinct stall episodes this session (diagnostics).
+    public private(set) var stallEpisodeCount = 0
+    @ObservationIgnored private var policyStartUptime = ProcessInfo.processInfo.systemUptime
     private var failedSources: Set<UUID> = []
     private var proxyAttempted = false
     public private(set) var localFile: URL?
@@ -80,7 +90,12 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
     }
     public func togglePlayPause() {
         guard hasMedia || localFile != nil, player.currentItem != nil else { return }
-        if player.timeControlStatus == .paused { player.play(); isPaused = false }
+        if player.timeControlStatus == .paused {
+            if let target = livePolicy.resumeDecision(for: healthSample(elapsed: ProcessInfo.processInfo.systemUptime - policyStartUptime, advancing: false)) {
+                player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
+            }
+            player.play(); isPaused = false
+        }
         else { player.pause(); isPaused = true }
     }
     public func toggleMute() { player.isMuted.toggle(); isMuted = player.isMuted }
@@ -112,7 +127,7 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
     }
     public func start(client: StreamingSourceClient? = nil, request: PlaybackRequest, failedSourceID: UUID? = nil, recovering: Bool = false) async {
         guard !Task.isCancelled else { return }
-        if !recovering { failedSources = []; proxyAttempted = false; recoveryAttempts = 0 }
+        if !recovering { failedSources = []; proxyAttempted = false; recoveryAttempts = 0; livePolicy.reset(); policyStartUptime = ProcessInfo.processInfo.systemUptime; liveDistanceSeconds = nil; estimatedLatencySeconds = nil; stallEpisodeCount = 0 }
         if let failedSourceID { failedSources.insert(failedSourceID) }
         let wasPaused = player.rate == 0 && player.timeControlStatus == .paused && state != .failed && player.currentItem != nil
         let hadPiP = pictureInPictureActive
@@ -219,11 +234,28 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
     public static func canRecover(_ error: Error) -> Bool {
         PlaybackFailurePolicy.canRecover(error)
     }
+    private func healthSample(elapsed: Double, advancing: Bool) -> PlaybackHealthSample {
+        let item = player.currentItem
+        let range = item?.seekableTimeRanges.last?.timeRangeValue
+        let end = range.map { CMTimeGetSeconds(CMTimeAdd($0.start, $0.duration)) }
+        let start = range.map { CMTimeGetSeconds($0.start) }
+        let latency = item?.currentDate().map { Date().timeIntervalSince($0) }
+        return PlaybackHealthSample(
+            elapsed: elapsed,
+            currentTime: player.currentTime().seconds.isFinite ? player.currentTime().seconds : nil,
+            seekableEnd: end?.isFinite == true ? end : nil,
+            seekableStart: start?.isFinite == true ? start : nil,
+            programDateLatency: latency,
+            isWaiting: player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+            isAdvancing: advancing,
+            isPaused: isPaused,
+            isLive: request?.contentType == "live"
+        )
+    }
     /// A sustained startup/buffering stall enters the same bounded UI retry path as item failure.
     private func startWatchdog(generationID: UUID) {
         watchdog?.cancel()
         watchdog = Task { [weak self] in
-            var waiting = 0
             var previousTime: Double?
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)); try Task.checkCancellation() } catch { return }
@@ -233,12 +265,22 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
                 let time = player.currentTime().seconds
                 let advancing = time.isFinite && previousTime.map { time > $0 } == true
                 previousTime = time
-                if player.timeControlStatus == .waitingToPlayAtSpecifiedRate || (!isPaused && !advancing) { waiting += 1 } else { waiting = 0 }
-                if waiting >= 25 {
+                let sample = healthSample(elapsed: ProcessInfo.processInfo.systemUptime - policyStartUptime, advancing: advancing)
+                switch livePolicy.evaluate(sample) {
+                case .none:
+                    break
+                case .seekToLiveEdge(let target):
+                    // Bounded live-edge recovery; AVPlayer keeps A/V sync.
+                    player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
+                    if player.timeControlStatus == .paused, !isPaused { player.play() }
+                case .reload:
                     state = .failed; failureIsRetryable = canAdvanceProvider
                     error = "Video did not begin or resume within 25 seconds. Retry or check streaming proxy settings."
                     player.pause(); scheduleRecovery(); return
                 }
+                liveDistanceSeconds = livePolicy.lastLiveDistance
+                estimatedLatencySeconds = livePolicy.lastProgramDateLatency
+                stallEpisodeCount = livePolicy.stallEpisodeCount
             }
         }
     }
