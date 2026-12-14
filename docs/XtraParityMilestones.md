@@ -36,12 +36,27 @@ No milestone claims parity for features whose underlying function is absent.
   (written, not run — no Swift toolchain here).
 - Remaining: size prefs, reply sending, delete/clear subscription.
 
-## M3 — Chat depth (priority 4)
-Autocomplete + emote picker/recent emotes; replies; deleted/clear/notice
-handling (verify EventSub scopes); 7TV badges/paints; animated emote
-rendering with cache; provider toggles. Policy decisions: recent-messages
-backfill (third-party), guest IRC, polls/predictions/points (undocumented
-transport) — each opt-in or rejected explicitly.
+## M3 — Chat depth (priority 4) ✅ implemented (this change)
+- Autocomplete suggestion strip in both composers over merged
+  Twitch + 7TV/BTTV/FFZ + cheermote-prefix catalog; prefix matching,
+  recents-first ranking, insertion replaces partial word.
+- Emote picker sheet grouped by provider/scope with search + Recent;
+  recents persisted in Preferences (tolerant decode, capped 40).
+- Reply sending: context-menu Reply, quote bar + cancel, Helix
+  reply_parent_message_id through ChatController.send.
+- Provider toggles (fetch-time and render-time), emote/badge size
+  prefs wired into ChatMessageView, animated-emotes pref.
+- AnimatedEmoteImage: ImageIO GIF/WebP frames + delays, NSCache,
+  static/name fallback, reduce-motion respected.
+- 7TV cosmetics: per-chatter REST fetch/cache, badge + paint
+  (gradient when definition embedded, else CDN badge + style
+  colour). Full paint definitions need 7TV event API — not yet.
+- Delete/clear: scopes re-checked 2026-12-14; no verification that
+  user:read:chat suffices for non-moderators, so still unsubscribed
+  (documented in EventSubChat.handle). Needs moderator-scope decision.
+- Tests: M3ChatTests (written, not run — no Swift toolchain here).
+- Remaining: @-mention completion, zero-width overlay, disk cache,
+  7TV event-API cosmetics/live sets, device verification.
 
 ## M4 — Player controls & background (priorities 1–3, 7)
 Speed, sleep timer, aspect/zoom, volume, scrubber, seek-to-live button,

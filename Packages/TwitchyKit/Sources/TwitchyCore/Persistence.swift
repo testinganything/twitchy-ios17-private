@@ -57,6 +57,18 @@ public struct Preferences: Codable, Sendable, Equatable {
     /// Local chat filters; empty = no filtering (previous behaviour).
     public var chatKeywordFilters: [String] = []
     public var chatIgnoredUsers: [String] = []
+    /// Third-party emote provider toggles (M3). All default on, matching
+    /// M1 behaviour for preferences saved before these keys existed.
+    public var sevenTVEmotes = true
+    public var betterTTVEmotes = true
+    public var frankerFaceZEmotes = true
+    /// Chat emote/badge render sizes in points (M3 size preferences).
+    public var chatEmoteSize = 24.0
+    public var chatBadgeSize = 17.0
+    /// Recently used emote names, most recent first (autocomplete/picker).
+    public var recentEmotes: [String] = []
+    /// Animate animated emotes; off (or Reduce Motion) shows first frame.
+    public var animatedEmotes = true
     public var reduceMotion = false
     public var preferredQuality = "auto"
     public var autoplay = false
@@ -69,7 +81,9 @@ public struct Preferences: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case darkTheme, showChat, chatFontSize, timestamps, chatTimestampFormat
         case emotes, autoscroll, chatMentionHighlight, chatKeywordFilters
-        case chatIgnoredUsers, reduceMotion, preferredQuality, autoplay
+        case chatIgnoredUsers, sevenTVEmotes, betterTTVEmotes, frankerFaceZEmotes
+        case chatEmoteSize, chatBadgeSize, recentEmotes, animatedEmotes
+        case reduceMotion, preferredQuality, autoplay
         case pictureInPicture, retryPlayback
     }
     public init(from decoder: Decoder) throws {
@@ -85,6 +99,13 @@ public struct Preferences: Codable, Sendable, Equatable {
         chatMentionHighlight = try container.decodeIfPresent(Bool.self, forKey: .chatMentionHighlight) ?? defaults.chatMentionHighlight
         chatKeywordFilters = try container.decodeIfPresent([String].self, forKey: .chatKeywordFilters) ?? defaults.chatKeywordFilters
         chatIgnoredUsers = try container.decodeIfPresent([String].self, forKey: .chatIgnoredUsers) ?? defaults.chatIgnoredUsers
+        sevenTVEmotes = try container.decodeIfPresent(Bool.self, forKey: .sevenTVEmotes) ?? defaults.sevenTVEmotes
+        betterTTVEmotes = try container.decodeIfPresent(Bool.self, forKey: .betterTTVEmotes) ?? defaults.betterTTVEmotes
+        frankerFaceZEmotes = try container.decodeIfPresent(Bool.self, forKey: .frankerFaceZEmotes) ?? defaults.frankerFaceZEmotes
+        chatEmoteSize = min(48, max(14, try container.decodeIfPresent(Double.self, forKey: .chatEmoteSize) ?? defaults.chatEmoteSize))
+        chatBadgeSize = min(32, max(10, try container.decodeIfPresent(Double.self, forKey: .chatBadgeSize) ?? defaults.chatBadgeSize))
+        recentEmotes = try container.decodeIfPresent([String].self, forKey: .recentEmotes) ?? defaults.recentEmotes
+        animatedEmotes = try container.decodeIfPresent(Bool.self, forKey: .animatedEmotes) ?? defaults.animatedEmotes
         reduceMotion = try container.decodeIfPresent(Bool.self, forKey: .reduceMotion) ?? defaults.reduceMotion
         preferredQuality = try container.decodeIfPresent(String.self, forKey: .preferredQuality) ?? defaults.preferredQuality
         autoplay = try container.decodeIfPresent(Bool.self, forKey: .autoplay) ?? defaults.autoplay

@@ -130,6 +130,40 @@ public enum EventSubPolicy {
     public func cheermoteImage(prefix: String, bits: Int) -> URL? {
         cheermotes[prefix.lowercased()]?.imageURL(bits: bits)
     }
+    /// Twitch native emote options for autocomplete/picker (M3):
+    /// channel scope first, then global. Rendering of Twitch emotes
+    /// still uses message fragments; this list is composer-only.
+    public private(set) var twitchEmoteGroups: [EmoteGroup] = []
+    /// All composer options: Twitch, third-party (toggle-filtered by
+    /// the caller via catalog), cheermote prefixes.
+    public var composerOptions: [ChatEmoteOption] {
+        var seen = Set<String>()
+        let twitch = twitchEmoteGroups.flatMap(\.options)
+        let cheer = cheermotes.values.sorted { $0.prefix < $1.prefix }.map {
+            ChatEmoteOption(name: $0.prefix, imageURL: $0.imageURL(bits: 100),
+                            providerLabel: "Cheermote", scopeLabel: "Global")
+        }
+        return (twitch + emoteCatalog.options + cheer)
+            .filter { seen.insert($0.name).inserted }
+    }
+    public var composerGroups: [EmoteGroup] {
+        twitchEmoteGroups + emoteCatalog.groups
+    }
+    /// 7TV cosmetics by Twitch user ID, filled lazily as chatters
+    /// appear. Missing key = not fetched yet; nil value = none/failed.
+    public private(set) var cosmetics: [String: SevenTVCosmetics?] = [:]
+    private let cosmeticsService = SevenTVCosmeticsService()
+    private var cosmeticsRequested: Set<String> = []
+    public func loadCosmeticsIfNeeded(twitchUserID: String?) {
+        guard let twitchUserID, !twitchUserID.isEmpty,
+              !cosmeticsRequested.contains(twitchUserID) else { return }
+        cosmeticsRequested.insert(twitchUserID)
+        Task { [weak self] in
+            let result = await self?.cosmeticsService.cosmetics(twitchUserID: twitchUserID)
+            guard let self else { return }
+            cosmetics[twitchUserID] = result ?? nil
+        }
+    }
     private let emoteService = ThirdPartyEmoteService()
     private var task: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
@@ -143,7 +177,8 @@ public enum EventSubPolicy {
     private var seen: [String] = []
     private var generation = UUID()
     public init() {}
-    public func connect(api: TwitchAPIClient, broadcasterID: String, userID: String) {
+    public func connect(api: TwitchAPIClient, broadcasterID: String, userID: String,
+                        providers: Set<EmoteProvider> = Set(EmoteProvider.allCases)) {
         disconnect(); messages = []; seen = []; let current = UUID(); generation = current
         task = Task { [weak self] in
             guard let self else { return }
@@ -160,8 +195,24 @@ public enum EventSubPolicy {
             } catch { /* Cheermote images are decorative; text fallback renders. */ }
             // Third-party emotes load independently of badges/EventSub;
             // provider failures degrade to fewer emotes, never broken chat.
-            let catalog = await emoteService.catalog(broadcasterID: broadcasterID)
+            let catalog = await emoteService.catalog(broadcasterID: broadcasterID, providers: providers)
             if generation == current { emoteCatalog = catalog }
+            // Twitch native emotes for composer autocomplete/picker.
+            // Failure only empties the Twitch section of the picker.
+            do {
+                let channel = try await api.emotes(broadcasterID: broadcasterID)
+                let global = try await api.emotes()
+                guard generation == current else { return }
+                func options(_ emotes: [Emote], _ scope: String) -> [ChatEmoteOption] {
+                    emotes.map { ChatEmoteOption(name: $0.name, imageURL: URL(string: $0.images.url2x),
+                                                 providerLabel: "Twitch", scopeLabel: scope) }
+                        .sorted { $0.name.lowercased() < $1.name.lowercased() }
+                }
+                twitchEmoteGroups = [
+                    EmoteGroup(providerLabel: "Twitch", scopeLabel: "Channel", options: options(channel.data, "Channel")),
+                    EmoteGroup(providerLabel: "Twitch", scopeLabel: "Global", options: options(global.data, "Global")),
+                ].filter { !$0.options.isEmpty }
+            } catch { /* Picker degrades to third-party/cheermotes. */ }
             var next = URL(string: "wss://eventsub.wss.twitch.tv/ws")!
             var migrated = false; var failures = 0
             while !Task.isCancelled && generation == current {
@@ -226,20 +277,26 @@ public enum EventSubPolicy {
             watchdog?.cancel()
         }
     }
-    public func send(api: TwitchAPIClient, broadcasterID: String, userID: String, text: String) async -> Bool {
+    public func send(api: TwitchAPIClient, broadcasterID: String, userID: String, text: String,
+                     replyParentMessageID: String? = nil) async -> Bool {
         guard Date().timeIntervalSince(lastSent) >= 1.2 else { error = "Wait a moment before sending another message."; return false }
         lastSent = .now
-        do { let response = try await api.sendChat(broadcasterID: broadcasterID, senderID: userID, text: text); guard response.isSent else { error = response.dropReason?.message ?? "Twitch did not accept this message."; return false }; error = nil; return true }
+        do { let response = try await api.sendChat(broadcasterID: broadcasterID, senderID: userID, text: text,
+                                                   replyParentMessageID: replyParentMessageID); guard response.isSent else { error = response.dropReason?.message ?? "Twitch did not accept this message."; return false }; error = nil; return true }
         catch { self.error = error.localizedDescription; return false }
     }
     /// Route one notification envelope. Delete/clear handling is fully
-    /// implemented here, but those subscription types are NOT yet
-    /// subscribed: Twitch documents moderator scopes for them
-    /// (moderator:read:chat_messages / manage), which the current chat
-    /// authorisation (user:read:chat) does not grant, and a failed
-    /// subscription risks revocation of the working message stream.
-    /// Subscribing is M3 work after scope verification; until then these
-    /// branches only fire if a future subscription delivers them.
+    /// implemented here, but those subscription types are deliberately
+    /// NOT subscribed (re-checked M3, 2026-12-14): Twitch's EventSub
+    /// reference lists moderator authorization for
+    /// channel.chat.message_delete / clear / clear_user_messages
+    /// (moderator:read:chat_messages family; the chatting user must be
+    /// a moderator of the channel), and no source verified that the
+    /// existing user:read:chat scope suffices for non-moderators.
+    /// Subscribing anyway risks a failed/revoked subscription on the
+    /// working message stream, so this stays unsubscribed until a
+    /// moderator-scope authorisation flow is deliberately added.
+    /// These branches only fire if a future subscription delivers them.
     func handle(_ envelope: EventSubEnvelope) {
         if var event = envelope.payload.event {
             if event.serverTimestamp == nil { event.serverTimestamp = envelope.metadata.timestamp }
@@ -267,7 +324,8 @@ public enum EventSubPolicy {
     }
     func append(_ event: ChatMessage) {
         guard !seen.contains(event.id) else { return }
+        loadCosmeticsIfNeeded(twitchUserID: event.chatterUserId)
         messages.append(event); seen.append(event.id); messages = Array(messages.suffix(300)); seen = Array(seen.suffix(600))
     }
-    public func disconnect() { migratingSocket?.cancel(with: .normalClosure, reason: nil); migratingSocket = nil; migrationReader?.cancel(); migrationReader = nil; generation = UUID(); task?.cancel(); task = nil; watchdog?.cancel(); watchdog = nil; socket?.cancel(with: .normalClosure, reason: nil); socket = nil; status = "Disconnected"; badgeImages = [:]; emoteCatalog = EmoteCatalog(); cheermotes = [:] }
+    public func disconnect() { migratingSocket?.cancel(with: .normalClosure, reason: nil); migratingSocket = nil; migrationReader?.cancel(); migrationReader = nil; generation = UUID(); task?.cancel(); task = nil; watchdog?.cancel(); watchdog = nil; socket?.cancel(with: .normalClosure, reason: nil); socket = nil; status = "Disconnected"; badgeImages = [:]; emoteCatalog = EmoteCatalog(); cheermotes = [:]; twitchEmoteGroups = []; cosmetics = [:]; cosmeticsRequested = [] }
 }

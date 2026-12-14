@@ -251,6 +251,17 @@ struct ChatPanel: View {
     @State private var follow = true
     @State private var sending = false
     @State private var receivedAt: [String: Date] = [:]
+    @State private var replyTarget: ChatMessage?
+    @State private var showingPicker = false
+    private var suggestions: [ChatEmoteOption] {
+        EmoteAutocomplete.suggestions(for: text, options: chat.composerOptions,
+                                      recents: model.personal.data.preferences.recentEmotes)
+    }
+    private func insert(_ option: ChatEmoteOption) {
+        text = EmoteAutocomplete.inserting(option.name, into: text)
+        model.personal.data.preferences.recentEmotes = EmoteAutocomplete.recordingUse(
+            of: option.name, in: model.personal.data.preferences.recentEmotes)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if companionChat == nil {
@@ -279,7 +290,13 @@ struct ChatPanel: View {
                                 ChatMessageView(message: message, receivedAt: receivedAt[message.id] ?? .now,
                                                 badgeImages: chat.badgeImages, catalog: chat.emoteCatalog,
                                                 cheermoteImage: { chat.cheermoteImage(prefix: $0, bits: $1) },
-                                                emoteSize: 28, badgeSize: 18).id(message.id)
+                                                cosmetics: message.chatterUserId.flatMap { chat.cosmetics[$0] ?? nil })
+                                    .id(message.id)
+                                    .contextMenu {
+                                        Button { replyTarget = message } label: {
+                                            Label("Reply", systemImage: "arrowshape.turn.up.left")
+                                        }
+                                    }
                             }
                         }.padding(.vertical, 8)
                     }
@@ -321,8 +338,16 @@ struct ChatPanel: View {
                 #if os(iOS)
                 Spacer(minLength: 0)
                 #endif
+                if let replyTarget { ReplyQuoteBar(message: replyTarget) { self.replyTarget = nil } }
+                EmoteSuggestionStrip(suggestions: suggestions,
+                                     animated: model.personal.data.preferences.animatedEmotes
+                                         && !model.personal.data.preferences.reduceMotion,
+                                     onSelect: insert)
                 #if os(macOS)
                 HStack(spacing: 10) {
+                    Button { showingPicker = true } label: {
+                        Image(systemName: "face.smiling").foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).accessibilityLabel("Emote picker")
                     TextField("Send a message", text: $text)
                         .textFieldStyle(.plain).onSubmit { send() }.accessibilityIdentifier("chat.input")
                     Button { send() } label: {
@@ -336,7 +361,13 @@ struct ChatPanel: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
                     .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.1), lineWidth: 1) }
                 #else
-                HStack { TextField("Send a message", text: $text).onSubmit { send() }.accessibilityIdentifier("chat.input"); Button { send() } label: { Image(systemName: "paperplane.fill") }.disabled(text.isEmpty || sending || chat.status != "Connected").accessibilityLabel("Send message") }
+                HStack {
+                    Button { showingPicker = true } label: { Image(systemName: "face.smiling") }
+                        .accessibilityLabel("Emote picker")
+                    TextField("Send a message", text: $text).onSubmit { send() }.accessibilityIdentifier("chat.input")
+                    Button { send() } label: { Image(systemName: "paperplane.fill") }
+                        .disabled(text.isEmpty || sending || chat.status != "Connected").accessibilityLabel("Send message")
+                }
                 #endif
             }
         }
@@ -351,10 +382,27 @@ struct ChatPanel: View {
         #endif
         .task(id: (broadcasterID ?? "") + (model.auth.session?.accessToken ?? "")) {
             guard companionChat == nil, !offline, let id = broadcasterID, let api = model.api, let session = model.auth.session, session.scopes.contains("user:read:chat") else { return }
-            chat.connect(api: api, broadcasterID: id, userID: session.userID)
+            chat.connect(api: api, broadcasterID: id, userID: session.userID, providers: model.personal.data.preferences.enabledEmoteProviders)
         }.onDisappear { if companionChat == nil { chat.disconnect() } }
+        .sheet(isPresented: $showingPicker) {
+            EmotePickerSheet(groups: chat.composerGroups,
+                             recents: model.personal.data.preferences.recentEmotes,
+                             animated: model.personal.data.preferences.animatedEmotes
+                                 && !model.personal.data.preferences.reduceMotion,
+                             onSelect: insert)
+        }
     }
-    private func send() { guard let id = broadcasterID, let api = model.api, let session = model.auth.session else { return }; sending = true; Task { if await chat.send(api: api, broadcasterID: id, userID: session.userID, text: text) { text = "" }; sending = false } }
+    private func send() {
+        guard let id = broadcasterID, let api = model.api, let session = model.auth.session else { return }
+        sending = true; let message = text; let replyID = replyTarget?.messageId
+        Task {
+            if await chat.send(api: api, broadcasterID: id, userID: session.userID, text: message,
+                               replyParentMessageID: replyID), text == message {
+                text = ""; replyTarget = nil
+            }
+            sending = false
+        }
+    }
     private var visibleMessages: [TwitchyChat.ChatMessage] {
         let filter = ChatFilter(keywords: model.personal.data.preferences.chatKeywordFilters,
                                 ignoredLogins: model.personal.data.preferences.chatIgnoredUsers)

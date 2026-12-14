@@ -187,7 +187,7 @@ import TwitchySources
               let session = model.auth.session, session.scopes.contains("user:read:chat") else { return }
         let key = id + ":" + session.accessToken
         guard chatKey != key else { return }
-        chatKey = key; model.chat.connect(api: api, broadcasterID: id, userID: session.userID)
+        chatKey = key; model.chat.connect(api: api, broadcasterID: id, userID: session.userID, providers: model.personal.data.preferences.enabledEmoteProviders)
     }
     private func disconnectChat() { chatKey = nil; model.chat.disconnect() }
     func enterBackground() {

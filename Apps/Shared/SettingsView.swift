@@ -113,6 +113,16 @@ struct SettingsView: View {
                         }
                     }
                     Toggle("Show emotes", isOn: $personal.data.preferences.emotes)
+                    if personal.data.preferences.emotes {
+                        Toggle("7TV emotes", isOn: $personal.data.preferences.sevenTVEmotes)
+                        Toggle("BetterTTV emotes", isOn: $personal.data.preferences.betterTTVEmotes)
+                        Toggle("FrankerFaceZ emotes", isOn: $personal.data.preferences.frankerFaceZEmotes)
+                        Toggle("Animate animated emotes", isOn: $personal.data.preferences.animatedEmotes)
+                        Stepper("Emote size: \(Int(personal.data.preferences.chatEmoteSize))",
+                                value: $personal.data.preferences.chatEmoteSize, in: 14...48, step: 2)
+                        Stepper("Badge size: \(Int(personal.data.preferences.chatBadgeSize))",
+                                value: $personal.data.preferences.chatBadgeSize, in: 10...32, step: 1)
+                    }
                     Toggle("Highlight mentions of me", isOn: $personal.data.preferences.chatMentionHighlight)
                     Toggle("Automatically scroll to latest", isOn: $personal.data.preferences.autoscroll)
                     TextField("Hide messages containing (comma separated)", text: Binding(

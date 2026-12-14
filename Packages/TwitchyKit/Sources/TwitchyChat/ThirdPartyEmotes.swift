@@ -53,6 +53,26 @@ public struct ThirdPartyEmote: Sendable, Equatable, Identifiable {
 /// message fragments and always take precedence in rendering.
 public struct EmoteCatalog: Sendable, Equatable {
     public private(set) var emotesByName: [String: ThirdPartyEmote] = [:]
+    /// Scoped sets retained for the picker/autocomplete (M3): channel
+    /// groups first, then global, provider-priority order within scope.
+    public private(set) var groups: [EmoteGroup] = []
+    /// Every selectable third-party option, de-duplicated by name with
+    /// channel scope winning (same precedence as rendering).
+    public var options: [ChatEmoteOption] {
+        var seen = Set<String>()
+        return groups.flatMap(\.options).filter { seen.insert($0.name).inserted }
+    }
+    /// Catalog restricted to enabled providers (settings toggles, M3).
+    /// Applied at render time so toggling takes effect immediately,
+    /// and at fetch time so disabled providers are not requested.
+    public func filtering(providers: Set<EmoteProvider>) -> EmoteCatalog {
+        var copy = EmoteCatalog()
+        copy.emotesByName = emotesByName.filter { providers.contains($0.value.provider) }
+        copy.groups = groups.filter { group in
+            providers.contains { $0.rawValue == group.providerLabel }
+        }
+        return copy
+    }
     public var count: Int { emotesByName.count }
     public init() {}
 
@@ -83,6 +103,19 @@ public struct EmoteCatalog: Sendable, Equatable {
         for provider in providerPriority.reversed() {
             if let set = channel[provider] { catalog.merge(set, overriding: true) }
         }
+        func group(_ provider: EmoteProvider, _ scope: String,
+                   _ sets: [EmoteProvider: [ThirdPartyEmote]]) -> EmoteGroup? {
+            guard let set = sets[provider], !set.isEmpty else { return nil }
+            var seen = Set<String>()
+            let options = set.filter { seen.insert($0.name).inserted }
+                .sorted { $0.name.lowercased() < $1.name.lowercased() }
+                .map { ChatEmoteOption(name: $0.name, imageURL: $0.url(preferredScale: 2),
+                                       providerLabel: provider.rawValue,
+                                       scopeLabel: scope, animated: $0.animated) }
+            return EmoteGroup(providerLabel: provider.rawValue, scopeLabel: scope, options: options)
+        }
+        catalog.groups = providerPriority.compactMap { group($0, "Channel", channel) }
+            + providerPriority.compactMap { group($0, "Global", global) }
         return catalog
     }
 
@@ -301,20 +334,29 @@ public actor ThirdPartyEmoteService {
         self.session = session
     }
 
-    public func catalog(broadcasterID: String) async -> EmoteCatalog {
-        if let cached = cache[broadcasterID] { return cached }
-        async let sevenGlobal = fetch("https://7tv.io/v3/emote-sets/global", parse: ThirdPartyEmoteParser.parseSevenTVGlobal)
-        async let sevenChannel = fetch("https://7tv.io/v3/users/twitch/\(broadcasterID)", parse: ThirdPartyEmoteParser.parseSevenTVChannel)
-        async let bttvGlobal = fetch("https://api.betterttv.net/3/cached/emotes/global", parse: ThirdPartyEmoteParser.parseBetterTTVGlobal)
-        async let bttvChannel = fetch("https://api.betterttv.net/3/cached/users/twitch/\(broadcasterID)", parse: ThirdPartyEmoteParser.parseBetterTTVChannel)
-        async let ffzGlobal = fetch("https://api.frankerfacez.com/v1/set/global", parse: ThirdPartyEmoteParser.parseFrankerFaceZGlobal)
-        async let ffzChannel = fetch("https://api.frankerfacez.com/v1/room/id/\(broadcasterID)", parse: ThirdPartyEmoteParser.parseFrankerFaceZChannel)
+    public func catalog(broadcasterID: String,
+                        providers: Set<EmoteProvider> = Set(EmoteProvider.allCases)) async -> EmoteCatalog {
+        let key = broadcasterID + "|" + providers.map(\.rawValue).sorted().joined(separator: ",")
+        if let cached = cache[key] { return cached }
+        // Disabled providers are not fetched at all (settings toggles).
+        async let sevenGlobal = fetchIf(providers.contains(.sevenTV), "https://7tv.io/v3/emote-sets/global", parse: ThirdPartyEmoteParser.parseSevenTVGlobal)
+        async let sevenChannel = fetchIf(providers.contains(.sevenTV), "https://7tv.io/v3/users/twitch/\(broadcasterID)", parse: ThirdPartyEmoteParser.parseSevenTVChannel)
+        async let bttvGlobal = fetchIf(providers.contains(.betterTTV), "https://api.betterttv.net/3/cached/emotes/global", parse: ThirdPartyEmoteParser.parseBetterTTVGlobal)
+        async let bttvChannel = fetchIf(providers.contains(.betterTTV), "https://api.betterttv.net/3/cached/users/twitch/\(broadcasterID)", parse: ThirdPartyEmoteParser.parseBetterTTVChannel)
+        async let ffzGlobal = fetchIf(providers.contains(.frankerFaceZ), "https://api.frankerfacez.com/v1/set/global", parse: ThirdPartyEmoteParser.parseFrankerFaceZGlobal)
+        async let ffzChannel = fetchIf(providers.contains(.frankerFaceZ), "https://api.frankerfacez.com/v1/room/id/\(broadcasterID)", parse: ThirdPartyEmoteParser.parseFrankerFaceZChannel)
         let catalog = EmoteCatalog.build(
             global: [.sevenTV: await sevenGlobal, .betterTTV: await bttvGlobal, .frankerFaceZ: await ffzGlobal],
             channel: [.sevenTV: await sevenChannel, .betterTTV: await bttvChannel, .frankerFaceZ: await ffzChannel]
         )
-        cache[broadcasterID] = catalog
+        cache[key] = catalog
         return catalog
+    }
+
+    private func fetchIf(_ enabled: Bool, _ urlText: String,
+                         parse: @Sendable (Data) -> [ThirdPartyEmote]) async -> [ThirdPartyEmote] {
+        guard enabled else { return [] }
+        return await fetch(urlText, parse: parse)
     }
 
     private func fetch(_ urlText: String, parse: @Sendable (Data) -> [ThirdPartyEmote]) async -> [ThirdPartyEmote] {

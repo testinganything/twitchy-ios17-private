@@ -36,16 +36,16 @@ zero third-party dependencies. Xtra ≈67k lines Kotlin, 221 preference keys.
 | Feature | Status | Twitchy evidence | Xtra reference | Approach |
 |---|---|---|---|---|
 | Chat read (EventSub) | Partial | channel.chat.message only; login+scope required; no guest read | IRC+EventSub+Hermes | Keep EventSub; guest IRC = policy decision |
-| Chat send | Partial | Helix send, throttle, drop reason; no replies | ChatWrite* | Add reply parent |
-| 7TV/BTTV/FFZ emotes | **Implemented M1** (was Missing) | ThirdPartyEmotes.swift: fetch global+channel, parse, catalog precedence, tokenise; rendered iOS + ChannelDetail | ChatViewModel emote aggregation, STVEventApiWebSocket | Remaining: provider toggles, disk cache TTL, macOS renderer, live set updates |
-| Animated emotes | Partial (M1) | Animated URLs selected; AsyncImage shows static frame (unverified device) | animatedGifEmotes prefs | ImageIO animated view + cache; verify WebP decode iOS 17.5.1 |
+| Chat send | **Implemented M3** | Helix send, throttle, drop reason, reply_parent_message_id | ChatWrite* | Device verification pending |
+| 7TV/BTTV/FFZ emotes | **Implemented M1+M3** | Fetch/parse/catalog/tokenise; provider toggles (fetch + render filter); grouped catalog for picker | ChatViewModel emote aggregation, STVEventApiWebSocket | Remaining: disk cache TTL, live set updates |
+| Animated emotes | **Implemented M3** (device-unverified) | AnimatedEmoteImage: ImageIO frames/delays, NSCache, static fallback, animated+reduce-motion prefs | animatedGifEmotes prefs | Verify animated WebP decode on iOS 17.5.1 device |
 | Zero-width emotes | Partial (M1) | Flag parsed/preserved; no overlay rendering | chat_zerowidth | Flow-layout overlay |
-| Twitch badges | Partial | Helix global+channel, 1x, fixed size, no toggle/title | TwitchBadge, chat_badge_size | Scale-aware URLs, size pref, title |
-| 7TV badges/paints | Missing | Chatter ID now retained (M2); no cosmetics fetch | STVBadge, NamePaint | Retain chatter ID; 7TV cosmetics fetch |
+| Twitch badges | Partial (M3 size pref) | Helix global+channel, 1x, badge size pref wired | TwitchBadge, chat_badge_size | Remaining: scale-aware URLs, toggle/title |
+| 7TV badges/paints | Partial (M3) | SevenTVCosmetics: per-chatter REST fetch/cache, badge render, paint gradient/solid; definitions primarily via 7TV event API (not subscribed), REST fallback CDN badge + style colour | STVBadge, NamePaint | Remaining: event-API definitions for full paints; device verification |
 | User colours/styling | **Implemented M2** (bold pref still missing) | ChatColour: server colour, deterministic FNV fallback palette, WCAG luminance clamp dark/light | chat_boldnames/randomcolor | Remaining: bold-names pref |
-| Autocomplete | Missing | Plain TextField; Helix emotes() dead code | EmotesFragment | Suggestion strip over merged catalog + seen chatters |
-| Emote picker/recent | Missing | — | EmotesFragment, RecentEmotesDao | Picker sheet + PersonalData recents |
-| Replies | Partial (M2) | Reply decoded + quote line rendered; sending a reply not implemented | Reply.kt | Send parent ID (Helix reply_parent_message_id), tap-to-reply UI |
+| Autocomplete | **Implemented M3** | Suggestion strip both composers over Twitch+7TV/BTTV/FFZ+cheermote prefixes; prefix match, recents rank first, insertion replaces partial word | EmotesFragment | Remaining: seen-chatter @-completion |
+| Emote picker/recent | **Implemented M3** | Picker sheet grouped provider/scope + Recent + search; recents persisted in Preferences (tolerant decode) | EmotesFragment, RecentEmotesDao | Device verification pending |
+| Replies | **Implemented M3** | Context-menu Reply both surfaces, quote bar + cancel, Helix reply_parent_message_id send; quote line rendered | Reply.kt | Device verification pending |
 | Timestamps | **Implemented M2** | Server timestamp from envelope metadata; short/with-seconds pref; receipt fallback | chat_timestamp_format | Remaining: 12/24h explicit pref (locale-driven now) |
 | VOD chat replay | API limitation / external | Explicitly no replay | ChatReplayManager (GQL) | Policy decision: undocumented GQL vs local capture |
 | Recent messages backfill | Requires external service | Starts empty; gaps lost | recent-messages.robotty.de | Opt-in third-party fetch + IRC parser |
@@ -54,10 +54,15 @@ zero third-party dependencies. Xtra ≈67k lines Kotlin, 221 preference keys.
 | Highlights/mentions | **Implemented M2** (in-app) | Own-login mention tint + channel-points highlighted tint; pref toggle | NotificationUsersDao | Push needs APNs backend |
 | Polls/predictions/raids | API limitation | No subscriptions/models | Poll/Prediction/Raid, Hermes | Verify EventSub scopes; else policy decision |
 | Channel points | Partial (M2) | Reward ID + message_type decoded, highlighted rendering; no redemption event subscription | ChannelPointReward, Hermes | Verify EventSub reward scope/subscription |
-| Moderation/deleted msgs | Partial (M2) | Delete/clear/clear-user events decode + apply (mark deleted, rendered as deleted); NOT subscribed — moderator scopes unverified, subscribing risks revocation | parseClearMessage/ClearChat | Verify scopes, then subscribe in M3 |
+| Moderation/deleted msgs | Partial (M2, re-checked M3) | Decode + apply implemented; still NOT subscribed: no verification that user:read:chat suffices for non-moderators (moderator authorization documented); subscribing risks working stream | parseClearMessage/ClearChat | Needs deliberate moderator-scope auth flow decision |
 | Cheermotes | **Implemented M2** | Cheer fragment + total decoded; Helix bits/cheermotes global+channel, tier image render, text fallback | CheerEmote | Remaining: light-theme images, animated verification on device |
-| Sizes/appearance | Partial (M2) | One ChatMessageView + ChatTokeniser for iOS/ChannelDetail/macOS; font pref; emote/badge sizes still fixed per surface | chat_*_size prefs | Scale prefs |
+| Sizes/appearance | **Implemented M3** (sizes) | Emote/badge size prefs wired into ChatMessageView all surfaces; font pref | chat_*_size prefs | Remaining: broader appearance prefs (M7) |
 | Reconnection | Partial (strong base) | Keepalive watchdog, backoff, migration drain, dedup | autoReconnect | Jitter, backfill, send retry |
+
+M3 done: autocomplete + picker/recents, reply sending, provider toggles,
+emote/badge size prefs, ImageIO animated emotes, 7TV cosmetics
+(badge/paint, REST-limited), delete/clear scope re-check (still
+unsubscribed). Tests written (M3ChatTests), not run — no Swift toolchain.
 
 M2 done: ChatMessage extended (IDs, server timestamp, message_type, cheer,
 reply, reward, deleted state), discriminated EventSub payload decode, one

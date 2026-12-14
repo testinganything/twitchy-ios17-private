@@ -156,10 +156,28 @@ public actor TwitchAPIClient {
         let body = Body(condition: .init(broadcasterUserId: broadcasterID, userId: userID), transport: .init(sessionId: sessionID))
         _ = try await http.response(request("eventsub/subscriptions", method: "POST", body: JSONCoding.encoder().encode(body)))
     }
-    public func sendChat(broadcasterID: String, senderID: String, text: String) async throws -> ChatSendResult {
-        struct Body: Codable { var broadcasterId: String; var senderId: String; var message: String }
+    /// Helix Send Chat Message body. Encoded with convertToSnakeCase,
+    /// so `replyParentMessageId` becomes `reply_parent_message_id` —
+    /// the documented optional parameter for replying to a message
+    /// (dev.twitch.tv/docs/api/reference/#send-chat-message). Omitted
+    /// entirely for non-reply sends (synthesised Codable skips nil).
+    public struct ChatSendBody: Codable, Sendable, Equatable {
+        public var broadcasterId: String
+        public var senderId: String
+        public var message: String
+        public var replyParentMessageId: String?
+        public init(broadcasterId: String, senderId: String, message: String,
+                    replyParentMessageId: String? = nil) {
+            self.broadcasterId = broadcasterId; self.senderId = senderId
+            self.message = message; self.replyParentMessageId = replyParentMessageId
+        }
+    }
+    public func sendChat(broadcasterID: String, senderID: String, text: String,
+                         replyParentMessageID: String? = nil) async throws -> ChatSendResult {
         guard !text.isEmpty, text.count <= 500 else { throw ClientError.message("Chat messages must contain 1–500 characters.") }
-        let body = try JSONCoding.encoder().encode(Body(broadcasterId: broadcasterID, senderId: senderID, message: text))
+        let body = try JSONCoding.encoder().encode(ChatSendBody(
+            broadcasterId: broadcasterID, senderId: senderID, message: text,
+            replyParentMessageId: replyParentMessageID))
         let page = try await http.decode(Page<ChatSendResult>.self, request: request("chat/messages", method: "POST", body: body))
         guard let result = page.data.first else { throw ClientError.invalidResponse }; return result
     }

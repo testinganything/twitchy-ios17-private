@@ -14,6 +14,18 @@ struct MobileChatView: View {
     @State private var text = ""
     @State private var follow = true
     @State private var sending = false
+    @State private var replyTarget: ChatMessage?
+    @State private var showingPicker = false
+    private var suggestions: [ChatEmoteOption] {
+        EmoteAutocomplete.suggestions(for: text, options: chat.composerOptions,
+                                      recents: model.personal.data.preferences.recentEmotes)
+    }
+    private func insert(_ option: ChatEmoteOption) {
+        text = EmoteAutocomplete.inserting(option.name, into: text)
+        model.personal.data.preferences.recentEmotes = EmoteAutocomplete.recordingUse(
+            of: option.name, in: model.personal.data.preferences.recentEmotes)
+        composing = true
+    }
     @State private var received: [String: Date] = [:]
     @FocusState private var composing: Bool
     private var fixture: Bool {
@@ -41,8 +53,14 @@ struct MobileChatView: View {
                         ForEach(messages) { message in
                             ChatMessageView(message: message, receivedAt: received[message.id] ?? .now,
                                             badgeImages: chat.badgeImages, catalog: chat.emoteCatalog,
-                                            cheermoteImage: { chat.cheermoteImage(prefix: $0, bits: $1) })
+                                            cheermoteImage: { chat.cheermoteImage(prefix: $0, bits: $1) },
+                                            cosmetics: message.chatterUserId.flatMap { chat.cosmetics[$0] ?? nil })
                                 .id(message.id).frame(maxWidth: .infinity, alignment: .leading)
+                                .contextMenu {
+                                    Button { replyTarget = message; composing = true } label: {
+                                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                                    }
+                                }
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 12)
                 }
@@ -81,8 +99,17 @@ struct MobileChatView: View {
                 }
             }
             if let error = chat.error, !fixture { Text(error).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 6) }
+            if let replyTarget { ReplyQuoteBar(message: replyTarget) { self.replyTarget = nil } }
+            EmoteSuggestionStrip(suggestions: suggestions,
+                                 animated: model.personal.data.preferences.animatedEmotes
+                                     && !model.personal.data.preferences.reduceMotion,
+                                 onSelect: insert)
             Divider()
             HStack(alignment: .bottom, spacing: 10) {
+                Button { showingPicker = true } label: {
+                    Image(systemName: "face.smiling").font(.system(size: 20))
+                        .foregroundStyle(.secondary).frame(width: 36, height: 40)
+                }.disabled(!authorized).accessibilityLabel("Emote picker")
                 TextField(authorized ? "Send a message" : "Connect to chat", text: $text, axis: .vertical)
                     .lineLimit(1...4).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 11)
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22))
@@ -99,14 +126,24 @@ struct MobileChatView: View {
         .onChange(of: composing) { _, focused in model.mobile.isComposing = focused }
         .onChange(of: model.mobile.isComposing) { _, focused in if !focused { composing = false } }
         .onDisappear { composing = false; model.mobile.isComposing = false }
+        .sheet(isPresented: $showingPicker) {
+            EmotePickerSheet(groups: chat.composerGroups,
+                             recents: model.personal.data.preferences.recentEmotes,
+                             animated: model.personal.data.preferences.animatedEmotes
+                                 && !model.personal.data.preferences.reduceMotion,
+                             onSelect: insert)
+        }
     }
     }
     private func send() {
         guard let api = model.api, let session = model.auth.session, let id = companionBroadcasterID ?? model.mobile.selection?.broadcasterID,
               !fixture, !sending, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        sending = true; let message = text
+        sending = true; let message = text; let replyID = replyTarget?.messageId
         Task {
-            if await chat.send(api: api, broadcasterID: id, userID: session.userID, text: message), text == message { text = "" }
+            if await chat.send(api: api, broadcasterID: id, userID: session.userID, text: message,
+                               replyParentMessageID: replyID), text == message {
+                text = ""; replyTarget = nil
+            }
             sending = false
         }
     }

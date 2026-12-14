@@ -17,8 +17,25 @@ struct ChatMessageView: View {
     var badgeImages: [String: URL] = [:]
     var catalog = EmoteCatalog()
     var cheermoteImage: (String, Int) -> URL? = { _, _ in nil }
-    var emoteSize: CGFloat = 24
-    var badgeSize: CGFloat = 17
+    /// 7TV cosmetics for this chatter, when loaded (M3).
+    var cosmetics: SevenTVCosmetics? = nil
+    /// Size overrides; nil uses the chat size preferences (M3).
+    var emoteSize: CGFloat? = nil
+    var badgeSize: CGFloat? = nil
+    private var effectiveEmoteSize: CGFloat { emoteSize ?? CGFloat(preferences.chatEmoteSize) }
+    private var effectiveBadgeSize: CGFloat { badgeSize ?? CGFloat(preferences.chatBadgeSize) }
+    private var animateEmotes: Bool {
+        preferences.animatedEmotes && !preferences.reduceMotion
+    }
+    /// Catalog with provider toggles applied at render time, so
+    /// changing a toggle takes effect without reconnecting chat.
+    private var visibleCatalog: EmoteCatalog {
+        var providers: Set<EmoteProvider> = []
+        if preferences.sevenTVEmotes { providers.insert(.sevenTV) }
+        if preferences.betterTTVEmotes { providers.insert(.betterTTV) }
+        if preferences.frankerFaceZEmotes { providers.insert(.frankerFaceZ) }
+        return catalog.filtering(providers: providers)
+    }
 
     private var preferences: Preferences { model.personal.data.preferences }
     private var mentioned: Bool {
@@ -41,11 +58,14 @@ struct ChatMessageView: View {
                 ForEach(message.badges, id: \.setId) { badge in
                     if let url = badgeImages["\(badge.setId)/\(badge.id)"] {
                         AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }
-                            .frame(width: badgeSize, height: badgeSize).accessibilityLabel(badge.setId)
+                            .frame(width: effectiveBadgeSize, height: effectiveBadgeSize).accessibilityLabel(badge.setId)
                     }
                 }
-                Text(message.chatterUserName + ":")
-                    .fontWeight(.semibold).foregroundStyle(usernameColor).padding(.trailing, 2)
+                if let cosmetics, let badgeURL = cosmetics.badgeImageURL {
+                    AnimatedEmoteImage(url: badgeURL, name: cosmetics.badgeName ?? "7TV badge",
+                                       size: effectiveBadgeSize, animated: animateEmotes)
+                }
+                usernameText.padding(.trailing, 2)
                 if message.deleted {
                     Text("<message deleted>").italic().foregroundStyle(.secondary)
                 } else {
@@ -65,7 +85,7 @@ struct ChatMessageView: View {
     }
 
     @ViewBuilder private var tokenViews: some View {
-        ForEach(Array(ChatTokeniser.tokens(for: message, catalog: catalog,
+        ForEach(Array(ChatTokeniser.tokens(for: message, catalog: visibleCatalog,
                                            emotesEnabled: preferences.emotes).enumerated()),
                 id: \.offset) { _, token in
             switch token {
@@ -73,21 +93,18 @@ struct ChatMessageView: View {
                 ForEach(Array(value.split(separator: " ", omittingEmptySubsequences: false).enumerated()),
                         id: \.offset) { _, word in Text(String(word) + " ") }
             case .twitchEmote(let id, let name):
-                AsyncImage(url: URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(id)/default/dark/1.0")) {
-                    image in image.resizable().scaledToFit()
-                } placeholder: { Text(name).font(.caption2) }
-                    .frame(width: emoteSize, height: emoteSize).accessibilityLabel(name)
+                AnimatedEmoteImage(
+                    url: URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(id)/default/dark/2.0"),
+                    name: name, size: effectiveEmoteSize, animated: animateEmotes)
             case .thirdPartyEmote(let emote):
                 if let url = emote.url(preferredScale: 2) {
-                    AsyncImage(url: url) { image in image.resizable().scaledToFit() }
-                        placeholder: { Text(emote.name).font(.caption2) }
-                        .frame(width: emoteSize, height: emoteSize).accessibilityLabel(emote.name)
+                    AnimatedEmoteImage(url: url, name: emote.name, size: effectiveEmoteSize,
+                                       animated: animateEmotes && emote.animated)
                 } else { Text(emote.name + " ") }
             case .cheer(let prefix, let bits, _):
                 if let url = cheermoteImage(prefix, bits) {
-                    AsyncImage(url: url) { image in image.resizable().scaledToFit() }
-                        placeholder: { Text("\(prefix)\(bits)").font(.caption2) }
-                        .frame(width: emoteSize, height: emoteSize)
+                    AnimatedEmoteImage(url: url, name: "\(prefix)\(bits)",
+                                       size: effectiveEmoteSize, animated: animateEmotes)
                         .accessibilityLabel("Cheered \(bits) bits")
                     Text("\(bits) ").fontWeight(.semibold).foregroundStyle(TwitchyTheme.highlight)
                 } else {
@@ -97,6 +114,29 @@ struct ChatMessageView: View {
             case .mention(_, let name):
                 Text("@\(name) ").fontWeight(.semibold)
             }
+        }
+    }
+
+    /// Username with 7TV paint when available: gradient stops render
+    /// as a linear gradient, a lone style colour renders solid,
+    /// otherwise the Twitch/fallback colour. Paint is decorative;
+    /// any missing data degrades to the plain colour.
+    @ViewBuilder private var usernameText: some View {
+        if let cosmetics, cosmetics.paintStops.count >= 2 {
+            Text(message.chatterUserName + ":").fontWeight(.semibold)
+                .foregroundStyle(LinearGradient(
+                    stops: cosmetics.paintStops.map {
+                        Gradient.Stop(color: Color(red: $0.red, green: $0.green, blue: $0.blue),
+                                      location: CGFloat(min(1, max(0, $0.position))))
+                    }, startPoint: .leading, endPoint: .trailing))
+        } else if let cosmetics, let rgba = cosmetics.styleColorRGBA {
+            Text(message.chatterUserName + ":").fontWeight(.semibold)
+                .foregroundStyle(Color(red: Double((rgba >> 24) & 0xFF) / 255,
+                                       green: Double((rgba >> 16) & 0xFF) / 255,
+                                       blue: Double((rgba >> 8) & 0xFF) / 255))
+        } else {
+            Text(message.chatterUserName + ":").fontWeight(.semibold)
+                .foregroundStyle(usernameColor)
         }
     }
 

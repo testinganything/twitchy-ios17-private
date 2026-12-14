@@ -96,7 +96,7 @@ struct CompanionView: View {
             chat.disconnect()
             guard scenePhase == .active, let stream, let api = model.api, let session = model.auth.session,
                   session.scopes.contains("user:read:chat") else { return }
-            chat.connect(api: api, broadcasterID: stream.broadcasterID, userID: session.userID)
+            chat.connect(api: api, broadcasterID: stream.broadcasterID, userID: session.userID, providers: model.personal.data.preferences.enabledEmoteProviders)
         }
         .onChange(of: televisions.map(\.id), initial: true) { _, ids in
             if selectedTV == nil || !ids.contains(selectedTV!) { selectedTV = ids.first }
