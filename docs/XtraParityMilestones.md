@@ -1,0 +1,67 @@
+# Xtra Parity — Milestone Plan
+
+Ordered by the maintainer's priorities. Each milestone: implement + unit tests +
+source-level checks; device verification only when the maintainer approves it.
+No milestone claims parity for features whose underlying function is absent.
+
+## M1 — Playback resilience + third-party emotes foundation ✅ implemented (this change)
+- LivePlaybackPolicy (TwitchyPlayback): live-distance + PDT latency
+  measurement, stall tracking/metrics, bounded seek-to-live-edge before
+  reload, resume-from-pause seek, cooldown/session caps, no rate nudges,
+  AVPlayer keeps A/V sync. Integrated into PlaybackController watchdog.
+- ThirdPartyEmotes (TwitchyChat): 7TV/BTTV/FFZ global+channel fetch/parse,
+  catalog precedence, whole-word tokenisation, animated URL selection,
+  per-provider failure isolation, in-memory cache. Rendered in iOS chat
+  and ChannelDetail chat.
+- Unit tests for both (Swift Testing). Not run: no Swift toolchain here.
+- Remaining from M1 scope: animated rendering (ImageIO), provider toggles,
+  disk cache, macOS chat renderer integration, zero-width overlay.
+
+## M2 — Chat model + renderer unification (priority 4 enabler)
+Extend ChatMessage (IDs, server timestamp, message_type, cheer, reply,
+reward, deleted state), discriminated EventSub union, one tokeniser +
+one message view across iOS/iPad/macOS, fragment-fixture tests.
+Then: timestamps done properly, colour contrast/random, size prefs,
+mention highlight, keyword/ignore filters, cheermotes.
+
+## M3 — Chat depth (priority 4)
+Autocomplete + emote picker/recent emotes; replies; deleted/clear/notice
+handling (verify EventSub scopes); 7TV badges/paints; animated emote
+rendering with cache; provider toggles. Policy decisions: recent-messages
+backfill (third-party), guest IRC, polls/predictions/points (undocumented
+transport) — each opt-in or rejected explicitly.
+
+## M4 — Player controls & background (priorities 1–3, 7)
+Speed, sleep timer, aspect/zoom, volume, scrubber, seek-to-live button,
+audio-only, background audio + Now Playing/remote commands, PiP device
+verification, viewer count, chat overlay prefs, customisable player
+buttons/menu. Stall/latency instrumentation surfaced in a diagnostics view.
+
+## M5 — VOD/clips depth (priority 5)
+Chapters, bookmarks with timestamps, clip/VOD search, followed VODs,
+download queue/pause-resume/background + prefs, offline metadata.
+VOD chat replay only if policy decision approves a data source.
+
+## M6 — Browsing depth (priority 6)
+Tags/language filters, persisted sorting, followed games (local),
+teams, channel About, follow/unfollow, saved filters, local pin/hide,
+recent-search controls, Top tab. Notifications: best-effort local only
+unless an APNs backend is approved.
+
+## M7 — Settings & polish (priorities 7, 10)
+Preference-driven theme/accent/density, layout prefs, searchable
+settings registry, backup/restore export, diagnostics screen.
+Localisation only if the maintainer prioritises it.
+
+## M8 — Ad handling investigation (priority 9, modular)
+Research update first (current Twitch countermeasures, policy). If
+approved: independent default-off module, resource-loader playlist
+rewriting A/B-measured against M1 policy metrics, degrade-to-ads
+baseline, no third-party proxy credential sharing, no promises.
+
+## Cross-cutting rules
+- Independent implementations; Xtra is behavioural reference (AGPL).
+- No new dependencies without clear reason; preserve zero-dependency core.
+- Preferences additions must decode old JSON (defaults + tolerant decode).
+- Stability > feature count; every milestone keeps existing behaviour
+  unless a change is documented in the matrix.
