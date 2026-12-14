@@ -76,10 +76,24 @@ No milestone claims parity for features whose underlying function is absent.
 - Remaining: device verification of PiP/background/Now Playing,
   macOS/tvOS player-control parity, viewer list (API limitation).
 
-## M5 — VOD/clips depth (priority 5)
-Chapters, bookmarks with timestamps, clip/VOD search, followed VODs,
-download queue/pause-resume/background + prefs, offline metadata.
-VOD chat replay only if policy decision approves a data source.
+## M5 — VOD/clips depth (priority 5) ✅ implemented (this change)
+- Chapters: Helix has no public game-chapters endpoint (verified
+  2026-12-14); stream markers need user:read:broadcast. Not faked.
+  Substitute: timestamped ContentBookmarks (create in player, list/
+  jump/delete in Downloads, tolerant decode, near-dupe replace);
+  favorites revived via channel context menu.
+- Clip/VOD search: Helix scopes by game/broadcaster only — Videos/
+  Clips search kinds use best-matching category, UI states the limit.
+- Followed VODs: fan-out cap 4, failure isolation, dedupe/newest
+  merge, Channels section.
+- Downloads: FIFO queue + concurrency pref, pause/resume via persisted
+  resume data, background URLSession, auto-retry backoff, Wi-Fi-only
+  + storage-limit prefs, delete-all-completed, offline savedPosition.
+- VOD chat replay: NOT implemented (undocumented GQL); local capture
+  deferred — policy decision needed (see matrix).
+- Tests: M5VODTests (written, not run — no Swift toolchain here).
+- Remaining: device verification (background downloads, resume),
+  macOS bookmark entry, bookmark label editing.
 
 ## M6 — Browsing depth (priority 6)
 Tags/language filters, persisted sorting, followed games (local),

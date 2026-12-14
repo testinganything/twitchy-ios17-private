@@ -32,6 +32,10 @@ public struct LocalDownload: Codable, Identifiable, Sendable {
     public var metadata: DownloadMetadata? = nil
     public var localThumbnailFilename: String? = nil
     public var lastProgressAt: Date? = nil
+    /// M5 offline playback resume position (seconds).
+    public var savedPosition: Double? = nil
+    /// M5 automatic retry attempts so far.
+    public var retryAttempts: Int? = nil // optional: old index.json decodes
     public var id: UUID = UUID(); public var sourceID: UUID; public var job: DownloadJob; public var localFilename: String?; public var bytesPerSecond: Double?; public var contentType: String; public var contentID: String; public var authorizationReference: String; public var requestedQuality: String?
     public var displayTitle: String { metadata?.title ?? job.filename ?? (contentType == "clip" ? "Clip download" : "Video download") }
     public func estimatedSecondsRemaining(at date: Date = .now) -> Double? {
@@ -67,13 +71,21 @@ private final class TransferDelegate: NSObject, URLSessionDownloadDelegate, @unc
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var transfers: [UUID: URLSessionDownloadTask] = [:]
     private var thumbnailTasks: [UUID: Task<Void, Never>] = [:]
+    /// M5 queue: FIFO of downloads waiting for a transfer slot, with the
+    /// client needed to start each. Clients are not persisted; queued
+    /// items restored after relaunch need manual resume (honest limit).
+    private var waiting: [(id: UUID, client: StreamingSourceClient)] = []
+    private var pausing: Set<UUID> = []
+    public var maxConcurrent = 2 { didSet { pumpQueue() } }
+    public var storageLimitBytes: Int64 = 0
+    public var wifiOnly = false
     public init(directory: URL = TwitchyStoragePaths.directory.appendingPathComponent("Downloads")) {
         self.directory = directory
         #if !os(tvOS)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appendingPathComponent("index.json")
-            if FileManager.default.fileExists(atPath: file.path) { items = try JSONDecoder().decode([LocalDownload].self, from: Data(contentsOf: file)); for index in items.indices where items[index].job.status == .transferring { items[index].job.status = .failed } }
+            if FileManager.default.fileExists(atPath: file.path) { items = try JSONDecoder().decode([LocalDownload].self, from: Data(contentsOf: file)); for index in items.indices where items[index].job.status == .transferring { items[index].job.status = FileManager.default.fileExists(atPath: directory.appendingPathComponent(items[index].id.uuidString + ".resume").path) ? .paused : .failed } }
         } catch { self.error = "Downloads could not be restored." }
         #endif
     }
@@ -90,17 +102,61 @@ private final class TransferDelegate: NSObject, URLSessionDownloadDelegate, @unc
             error = nil
             let job = try await client.createDownload(contentType: type, contentID: contentID, authorizationReference: permission, requestedQuality: quality)
             let item = LocalDownload(metadata: metadata, sourceID: client.source.id, job: job, contentType: type, contentID: contentID, authorizationReference: permission, requestedQuality: quality)
-            items.insert(item, at: 0); save(); cacheThumbnail(item.id, allowLocalHTTP: client.source.allowLocalHTTP); run(item.id, client: client)
+            if DownloadQueuePolicy.exceedsStorageLimit(currentBytes: storageBytes, limitBytes: storageLimitBytes) {
+                error = "Download storage limit reached. Delete downloads or raise the limit in Settings."
+                return
+            }
+            items.insert(item, at: 0); save(); cacheThumbnail(item.id, allowLocalHTTP: client.source.allowLocalHTTP); schedule(item.id, client: client)
         } catch { self.error = error.localizedDescription }
         #endif
     }
-    public func resume(_ id: UUID, client: StreamingSourceClient) { guard let item = items.first(where: { $0.id == id }), item.sourceID == client.source.id else { error = "Select the original source to resume this download."; return }; run(id, client: client) }
+    public func resume(_ id: UUID, client: StreamingSourceClient) { guard let item = items.first(where: { $0.id == id }), item.sourceID == client.source.id else { error = "Select the original source to resume this download."; return }; update(id) { $0.retryAttempts = 0 }; schedule(id, client: client) }
+    /// M5 pause: keep URLSession resume data so the transfer can
+    /// continue instead of restarting. Server-side job is left alone.
+    public func pause(_ id: UUID) {
+        guard tasks[id] != nil else { return }
+        pausing.insert(id)
+        if let transfer = transfers[id] {
+            transfer.cancel(byProducingResumeData: { [weak self] data in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let data { try? data.write(to: self.resumeFile(id), options: .atomic) }
+                    self.update(id) { $0.job.status = .paused }; self.save()
+                }
+            })
+        } else {
+            tasks[id]?.cancel()
+            update(id) { $0.job.status = .paused }; save()
+        }
+    }
+    private func resumeFile(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".resume") }
+    private func schedule(_ id: UUID, client: StreamingSourceClient) {
+        guard tasks[id] == nil, !waiting.contains(where: { $0.id == id }) else { return }
+        waiting.append((id, client)); pumpQueue()
+    }
+    private func pumpQueue() {
+        let startable = DownloadQueuePolicy.startable(queued: waiting.map(\.id),
+                                                      runningCount: tasks.count,
+                                                      maxConcurrent: maxConcurrent)
+        for id in startable {
+            guard let entry = waiting.first(where: { $0.id == id }) else { continue }
+            waiting.removeAll { $0.id == id }
+            run(id, client: entry.client)
+        }
+    }
+    public func deleteAllCompleted() {
+        for item in items where item.job.status == .completed { try? delete(item.id) }
+    }
+    public func savePosition(_ id: UUID, seconds: Double) {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        update(id) { $0.savedPosition = seconds }; save()
+    }
     private func run(_ id: UUID, client: StreamingSourceClient) {
         guard tasks[id] == nil else { return }
         error = nil
         tasks[id] = Task { [weak self] in
             guard let self, let original = items.first(where: { $0.id == id }) else { return }
-            defer { tasks[id] = nil; transfers[id] = nil; save() }
+            defer { tasks[id] = nil; transfers[id] = nil; pausing.remove(id); save(); pumpQueue() }
             do {
                 var job = original.job
                 if job.status == .failed || job.status == .cancelled {
@@ -128,15 +184,26 @@ private final class TransferDelegate: NSObject, URLSessionDownloadDelegate, @unc
                 let delegate = TransferDelegate(destination: destination) { [weak self] written, total in
                     Task { @MainActor [weak self] in self?.update(id) { item in guard item.job.status == .transferring else { return }; item.job.transferredBytes = written; item.job.totalBytes = total > 0 ? total : nil; item.job.progress = total > 0 ? Double(written) / Double(total) : 0; item.lastProgressAt = .now; let elapsed = Date().timeIntervalSince(started); item.bytesPerSecond = elapsed >= 2 ? Double(written) / elapsed : nil } }
                 }
-                let config = URLSessionConfiguration.ephemeral; config.urlCredentialStorage = nil; config.httpCookieStorage = nil
+                // M5 background session so transfers survive app
+                // suspension; credentials/cookies still never stored.
+                let config = URLSessionConfiguration.background(withIdentifier: "twitchy.download." + id.uuidString)
+                config.urlCredentialStorage = nil; config.httpCookieStorage = nil
+                config.allowsCellularAccess = !wifiOnly
                 config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 43200
                 let delegateQueue = OperationQueue(); delegateQueue.maxConcurrentOperationCount = 1
                 let session = URLSession(configuration: config, delegate: delegate, delegateQueue: delegateQueue)
-                defer { session.invalidateAndCancel() }
+                defer { session.finishTasksAndInvalidate() }
                 let request = try client.downloadFileRequest(job.id)
                 _ = try await withCheckedThrowingContinuation { continuation in
                     delegate.completion = continuation
-                    let task = session.downloadTask(with: request); transfers[id] = task; task.resume()
+                    let task: URLSessionDownloadTask
+                    if let resumeData = try? Data(contentsOf: resumeFile(id)), !resumeData.isEmpty {
+                        task = session.downloadTask(withResumeData: resumeData)
+                        try? FileManager.default.removeItem(at: resumeFile(id))
+                    } else {
+                        task = session.downloadTask(with: request)
+                    }
+                    transfers[id] = task; task.resume()
                 }
                 if Task.isCancelled { try? FileManager.default.removeItem(at: destination); throw CancellationError() }
                 try await OfflineMP4.prepare(destination, expectedDuration: original.metadata?.expectedDuration)
@@ -145,10 +212,26 @@ private final class TransferDelegate: NSObject, URLSessionDownloadDelegate, @unc
                 update(id) { $0.localFilename = destination.lastPathComponent; $0.job.status = .completed; $0.job.progress = 1; $0.job.transferredBytes = size; $0.job.totalBytes = size; $0.bytesPerSecond = nil }
                 cacheThumbnail(id, allowLocalHTTP: client.source.allowLocalHTTP)
             } catch {
+                if pausing.contains(id) {
+                    update(id) { $0.job.status = .paused }; return
+                }
                 if original.localFilename == nil {
                     try? FileManager.default.removeItem(at: directory.appendingPathComponent(id.uuidString + ".mp4"))
                 }
-                if items.first(where: { $0.id == id })?.job.status != .cancelled { update(id) { $0.job.status = .failed }; self.error = error.localizedDescription }
+                guard items.first(where: { $0.id == id })?.job.status != .cancelled else { return }
+                // M5 automatic retry with backoff for transient errors.
+                let attempts = (items.first(where: { $0.id == id })?.retryAttempts ?? 0) + 1
+                if DownloadQueuePolicy.isRetryable(error),
+                   let delay = DownloadQueuePolicy.retryDelay(attempt: attempts) {
+                    update(id) { $0.retryAttempts = attempts; $0.job.status = .queued }
+                    self.error = "Download interrupted. Retrying in \(Int(delay)) seconds…"
+                    // Keep occupying the queue slot during backoff so
+                    // the defer cannot clobber a restarted task.
+                    try? await Task.sleep(for: .seconds(delay))
+                    if !Task.isCancelled { waiting.append((id, client)) }
+                    return
+                }
+                update(id) { $0.job.status = .failed }; self.error = error.localizedDescription
             }
         }
     }
@@ -203,7 +286,9 @@ private final class TransferDelegate: NSObject, URLSessionDownloadDelegate, @unc
     }
     private func update(_ id: UUID, action: (inout LocalDownload) -> Void) { if let index = items.firstIndex(where: { $0.id == id }) { action(&items[index]) } }
     public func cancel(_ id: UUID, client: StreamingSourceClient? = nil) async {
-        tasks[id]?.cancel(); transfers[id]?.cancel(); update(id) { $0.job.status = .cancelled }; save()
+        waiting.removeAll { $0.id == id }
+        try? FileManager.default.removeItem(at: resumeFile(id))
+        tasks[id]?.cancel(); transfers[id]?.cancel(); update(id) { $0.job.status = .cancelled }; save(); pumpQueue()
         guard let item = items.first(where: { $0.id == id }) else { return }
         guard let client, client.source.id == item.sourceID else { error = "Cancelled locally. The original source is unavailable for server cleanup."; return }
         do { try await client.cancelDownload(item.job.id) } catch { self.error = "Cancelled locally. Source cancellation failed." }

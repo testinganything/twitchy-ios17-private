@@ -37,9 +37,30 @@ struct DownloadsView: View {
                             .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
                     }.padding(.vertical, 64).frame(maxWidth: .infinity).accessibilityIdentifier("downloads.empty")
                 }
+                if let bookmarks = model.personal.data.bookmarks, !bookmarks.isEmpty {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Bookmarks").font(.title3.bold())
+                        ForEach(bookmarks) { bookmark in
+                            HStack {
+                                Button { model.selectedChannel = .init(login: bookmark.login, name: bookmark.channelName, contentType: bookmark.contentType, contentID: bookmark.contentID, resumePosition: bookmark.position) } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(bookmark.title.isEmpty ? bookmark.channelName : bookmark.title).font(.subheadline).lineLimit(1)
+                                        Text("\(bookmark.channelName) · \(bookmark.label)").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.plain)
+                                Spacer()
+                                Button(role: .destructive) { model.personal.removeBookmark(id: bookmark.id) } label: { Image(systemName: "trash") }
+                                    .buttonStyle(.plain).accessibilityLabel("Delete bookmark")
+                            }.padding(12).background(TwitchyTheme.secondary, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                }
                 if !active.isEmpty { section("Downloading & queued", items: active) }
                 if !interrupted.isEmpty { section("Needs attention", items: interrupted) }
-                if !completed.isEmpty { section("Ready to watch", items: completed) }
+                if !completed.isEmpty {
+                    section("Ready to watch", items: completed)
+                    Button("Delete all completed downloads", systemImage: "trash", role: .destructive) { model.downloads.deleteAllCompleted() }
+                }
                 #endif
             }
             #if os(macOS)
@@ -48,7 +69,13 @@ struct DownloadsView: View {
             .padding(20).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
             #endif
         }.background(TwitchyTheme.background)
-            .task { model.downloads.prepareThumbnails() }
+            .task {
+            model.downloads.prepareThumbnails()
+            let prefs = model.personal.data.preferences
+            model.downloads.maxConcurrent = prefs.maxConcurrentDownloads
+            model.downloads.storageLimitBytes = Int64(prefs.downloadStorageLimitGB * 1_000_000_000)
+            model.downloads.wifiOnly = prefs.downloadsWiFiOnly
+        }
             #if os(iOS)
             .safeAreaInset(edge: .bottom) {
                 if model.mobile.selection != nil { Color.clear.frame(height: 70) }
@@ -110,12 +137,13 @@ struct DownloadsView: View {
                 Spacer(minLength: 0)
                 Menu {
                     if !model.downloads.isRunning(item.id), item.job.status != .completed {
-                        Button("Retry download", systemImage: "arrow.clockwise") {
+                        Button(item.job.status == .paused ? "Resume download" : "Retry download", systemImage: item.job.status == .paused ? "play.circle" : "arrow.clockwise") {
                             do { model.downloads.resume(item.id, client: try originalClient(item.sourceID)) }
                             catch { self.error = error.localizedDescription }
                         }
                     }
                     if model.downloads.isRunning(item.id) {
+                        Button("Pause download", systemImage: "pause.circle") { model.downloads.pause(item.id) }
                         Button("Cancel download", systemImage: "xmark", role: .destructive) {
                             Task { await model.downloads.cancel(item.id, client: try? originalClient(item.sourceID)) }
                         }

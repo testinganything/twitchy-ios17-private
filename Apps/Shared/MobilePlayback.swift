@@ -91,6 +91,9 @@ import MediaPlayer
             guard let self else { return }
             await model.playback.startOffline(url: url, type: item.contentType, contentID: item.contentID, expectedDuration: item.metadata?.expectedDuration)
             guard generation == current, !Task.isCancelled else { return }
+            if let saved = item.savedPosition, saved > 0 {
+                await player.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+            }
             playbackTask = nil; error = model.playback.error; handleState()
         }
     }
@@ -197,7 +200,10 @@ import MediaPlayer
     func savePosition() {
         guard let channel = selection, channel.contentType != "live", let id = channel.contentID else { return }
         let seconds = player.currentTime().seconds
-        if seconds.isFinite && seconds > 0 { model.personal.watched(.init(login: channel.login, title: title, position: seconds, contentType: channel.contentType, contentID: id)) }
+        if seconds.isFinite && seconds > 0 {
+            model.personal.watched(.init(login: channel.login, title: title, position: seconds, contentType: channel.contentType, contentID: id))
+            if let downloadID = channel.offlineDownloadID { model.downloads.savePosition(downloadID, seconds: seconds) }
+        }
     }
     func connectChat() {
         guard !model.isOfflinePlayback else { disconnectChat(); return }

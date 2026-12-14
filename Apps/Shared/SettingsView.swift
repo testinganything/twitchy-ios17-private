@@ -121,6 +121,17 @@ struct SettingsView: View {
                     }
                 }
                 #endif
+                Section("Downloads") {
+                    Stepper("Simultaneous downloads: \(personal.data.preferences.maxConcurrentDownloads)",
+                            value: $personal.data.preferences.maxConcurrentDownloads, in: 1...5)
+                    Toggle("Wi-Fi only downloads", isOn: $personal.data.preferences.downloadsWiFiOnly)
+                    Stepper(personal.data.preferences.downloadStorageLimitGB == 0
+                                ? "Storage limit: none"
+                                : "Storage limit: \(Int(personal.data.preferences.downloadStorageLimitGB)) GB",
+                            value: $personal.data.preferences.downloadStorageLimitGB, in: 0...100, step: 1)
+                    Text("Downloads require a Twitchy Server source. Paused downloads keep resume data; transfers use a background session.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Chat") {
                     Toggle("Show chat", isOn: $personal.data.preferences.showChat)
                     #if os(tvOS)

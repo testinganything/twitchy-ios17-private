@@ -23,8 +23,8 @@ public struct SearchChannel: Codable, Sendable, Identifiable {
     public var id: String; public var broadcasterLogin: String; public var displayName: String; public var gameName: String; public var title: String; public var isLive: Bool; public var thumbnailUrl: String
 }
 public struct TwitchCategory: Codable, Sendable, Identifiable { public var id: String; public var name: String; public var boxArtUrl: String }
-public struct Video: Codable, Sendable, Identifiable { public var id: String; public var userId: String; public var userLogin: String; public var title: String; public var thumbnailUrl: String; public var duration: String; public var url: String; public var viewCount: Int? = nil; public var createdAt: String? = nil }
-public struct Clip: Codable, Sendable, Identifiable { public var id: String; public var title: String; public var thumbnailUrl: String; public var broadcasterName: String; public var url: String; public var viewCount: Int? = nil; public var createdAt: String? = nil; public var duration: Double? = nil }
+public struct Video: Codable, Sendable, Identifiable { public var id: String; public var userId: String; public var userLogin: String; public var userName: String? = nil; public var title: String; public var thumbnailUrl: String; public var duration: String; public var url: String; public var viewCount: Int? = nil; public var createdAt: String? = nil }
+public struct Clip: Codable, Sendable, Identifiable { public var broadcasterId: String? = nil; public var gameId: String? = nil; public var id: String; public var title: String; public var thumbnailUrl: String; public var broadcasterName: String; public var url: String; public var viewCount: Int? = nil; public var createdAt: String? = nil; public var duration: Double? = nil }
 public struct ChannelInfo: Codable, Sendable { public var broadcasterId: String; public var broadcasterLogin: String; public var broadcasterName: String; public var gameName: String; public var title: String }
 public struct Emote: Codable, Sendable, Identifiable { public var id: String; public var name: String; public var images: Images; public struct Images: Codable, Sendable { public var url1x: String; public var url2x: String; public var url4x: String; enum CodingKeys: String, CodingKey { case url1x = "url1X", url2x = "url2X", url4x = "url4X" } } }
 public struct BadgeSet: Codable, Sendable { public var setId: String; public var versions: [Version]; public struct Version: Codable, Sendable { public var id: String; public var imageUrl1x: String; public var title: String; enum CodingKeys: String, CodingKey { case id, title; case imageUrl1x = "imageUrl1X" } } }
@@ -144,6 +144,47 @@ public actor TwitchAPIClient {
         }
         return items.filter { $0.creationDate >= start && $0.creationDate < end }
     }
+
+    // MARK: - M5 VOD/clip discovery
+    /// Helix has no global video/clip text search. Videos are scoped by
+    /// user or game; clips by broadcaster or game. Search UI must say so.
+    public func videos(gameID: String, after: String? = nil, sort: VideoSort? = nil) async throws -> Page<Video> {
+        var q = ["game_id": gameID, "first": "20"]; q["after"] = after; q["sort"] = sort?.rawValue
+        return try await get(Video.self, "videos", q)
+    }
+    public func clips(gameID: String, after: String? = nil, first: Int = 20) async throws -> Page<Clip> {
+        var q = ["game_id": gameID, "first": String(min(max(first, 1), 100))]; q["after"] = after
+        return try await get(Clip.self, "clips", q)
+    }
+    /// Followed VODs: client-side fan-out over followed channels with a
+    /// concurrency cap. Per-channel failures are skipped, not fatal.
+    /// Results are deduped and newest-first (FollowedVODs.merge).
+    public func followedVideos(channelIDs: [String], perChannel: Int = 5,
+                               maxConcurrent: Int = 4, limit: Int = 50) async -> [Video] {
+        let ids = Array(Set(channelIDs)).sorted()
+        guard !ids.isEmpty else { return [] }
+        let cap = min(8, max(1, maxConcurrent))
+        var pages: [[Video]] = []
+        var index = 0
+        while index < ids.count {
+            if Task.isCancelled { break }
+            let batch = Array(ids[index..<min(index + cap, ids.count)])
+            index += batch.count
+            let results = await withTaskGroup(of: [Video].self) { group in
+                for id in batch {
+                    group.addTask { [self] in
+                        (try? await videos(userID: id, type: "archive"))?.data
+                            .prefix(max(1, perChannel)).map { $0 } ?? []
+                    }
+                }
+                var collected: [[Video]] = []
+                for await page in group { collected.append(page) }
+                return collected
+            }
+            pages += results
+        }
+        return FollowedVODs.merge(pages, limit: limit)
+    }
     public func emotes(broadcasterID: String? = nil) async throws -> Page<Emote> { if let id = broadcasterID { return try await get(Emote.self, "chat/emotes", ["broadcaster_id": id]) }; return try await get(Emote.self, "chat/emotes/global") }
     public func cheermotes(broadcasterID: String? = nil) async throws -> Page<Cheermote> {
         if let id = broadcasterID { return try await get(Cheermote.self, "bits/cheermotes", ["broadcaster_id": id]) }
@@ -195,5 +236,34 @@ extension Clip {
         if let date = formatter.date(from: createdAt) { return date }
         formatter.formatOptions.insert(.withFractionalSeconds)
         return formatter.date(from: createdAt) ?? .distantPast
+    }
+}
+
+
+/// Pure aggregation for followed-VOD fan-out (M5, testable).
+public enum FollowedVODs {
+    public static func merge(_ pages: [[Video]], limit: Int = 50) -> [Video] {
+        var seen = Set<String>()
+        let unique = pages.flatMap { $0 }.filter { seen.insert($0.id).inserted }
+        let sorted = unique.sorted {
+            let a = $0.createdAt ?? "", b = $1.createdAt ?? ""
+            return a == b ? $0.id < $1.id : a > b
+        }
+        return Array(sorted.prefix(max(0, limit)))
+    }
+}
+
+/// Pure Helix query construction for M5 search kinds (testable).
+/// Documents the API shape honestly: no global text search for
+/// videos/clips exists in Helix.
+public enum HelixSearchQuery {
+    public static func videos(gameID: String, after: String? = nil) -> [String: String] {
+        var q = ["game_id": gameID, "first": "20"]; q["after"] = after; return q
+    }
+    public static func clips(gameID: String? = nil, broadcasterID: String? = nil,
+                             after: String? = nil) -> [String: String]? {
+        guard gameID != nil || broadcasterID != nil else { return nil }
+        var q = ["first": "20"]; q["game_id"] = gameID
+        q["broadcaster_id"] = broadcasterID; q["after"] = after; return q
     }
 }

@@ -87,6 +87,13 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var videoFill = false
     /// PlayerButtonID raw values the user hid from player controls.
     public var hiddenPlayerButtons: [String] = []
+    /// M5 download queue: max simultaneous transfers (clamped 1...5).
+    public var maxConcurrentDownloads = 2
+    /// M5 download storage cap in GB; 0 = unlimited.
+    public var downloadStorageLimitGB = 0.0
+    /// M5: only start transfers on unmetered connections
+    /// (URLSession allowsCellularAccess = false).
+    public var downloadsWiFiOnly = false
     public init() {}
 
     // Tolerant decode: preferences saved by older builds (missing newer
@@ -99,6 +106,7 @@ public struct Preferences: Codable, Sendable, Equatable {
         case reduceMotion, preferredQuality, autoplay
         case pictureInPicture, retryPlayback, playbackSpeed, playerVolume
         case backgroundAudio, chatOverlay, videoFill, hiddenPlayerButtons
+        case maxConcurrentDownloads, downloadStorageLimitGB, downloadsWiFiOnly
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -131,6 +139,9 @@ public struct Preferences: Codable, Sendable, Equatable {
         chatOverlay = try container.decodeIfPresent(Bool.self, forKey: .chatOverlay) ?? defaults.chatOverlay
         videoFill = try container.decodeIfPresent(Bool.self, forKey: .videoFill) ?? defaults.videoFill
         hiddenPlayerButtons = try container.decodeIfPresent([String].self, forKey: .hiddenPlayerButtons) ?? defaults.hiddenPlayerButtons
+        maxConcurrentDownloads = min(5, max(1, try container.decodeIfPresent(Int.self, forKey: .maxConcurrentDownloads) ?? defaults.maxConcurrentDownloads))
+        downloadStorageLimitGB = max(0, try container.decodeIfPresent(Double.self, forKey: .downloadStorageLimitGB) ?? defaults.downloadStorageLimitGB)
+        downloadsWiFiOnly = try container.decodeIfPresent(Bool.self, forKey: .downloadsWiFiOnly) ?? defaults.downloadsWiFiOnly
     }
 }
 public struct WatchSession: Codable, Identifiable, Sendable, Equatable {
@@ -183,6 +194,8 @@ public struct OAuthAppSettings: Codable, Sendable, Equatable {
 }
 public struct PersonalData: Codable, Sendable {
     public var favorites: [String] = []
+    /// M5 timestamped bookmarks; optional so older files decode.
+    public var bookmarks: [ContentBookmark]? = nil
     public var history: [WatchEntry] = []
     public var recentSearches: [String] = []
     public var watchSessions: [WatchSession]? = nil
@@ -213,6 +226,14 @@ public struct PersonalData: Codable, Sendable {
         catch { self.error = "Your preferences could not be saved. \(error.localizedDescription)" }
     }
     public func favorite(_ login: String) { if data.favorites.contains(login) { data.favorites.removeAll { $0 == login } } else { data.favorites.append(login) }; data.modifiedAt = .now }
+    public func addBookmark(_ bookmark: ContentBookmark) {
+        data.bookmarks = BookmarkList.adding(bookmark, to: data.bookmarks ?? [])
+        data.modifiedAt = .now
+    }
+    public func removeBookmark(id: UUID) {
+        data.bookmarks = BookmarkList.removing(id: id, from: data.bookmarks ?? [])
+        data.modifiedAt = .now
+    }
     public func watched(_ entry: WatchEntry) { data.history.removeAll { $0.id == entry.id }; data.history.insert(entry, at: 0); data.history = Array(data.history.prefix(100)); data.modifiedAt = .now }
     public func applySynced(_ update: (inout PersonalData) throws -> Void) rethrows {
         applyingRemote = true; defer { applyingRemote = false }; try update(&data)

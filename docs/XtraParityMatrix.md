@@ -15,17 +15,17 @@ zero third-party dependencies. Xtra ≈67k lines Kotlin, 221 preference keys.
 | Followed live streams | Already | RootView/AppModel, Helix `streams/followed` | ui/following | — |
 | Followed channels (offline list) | Partial | `channels/followed` fetched; offline presentation thin | ui/following/channels | Offline section + sort |
 | Followed games/categories | Missing | No followed-games API/UI | ui/following/games | Helix has no followed-games endpoint; local follow list (API limitation for sync) |
-| Followed VODs | Missing | No aggregation | ui/following/videos | Client-side fan-out over followed channels (rate-limit aware) |
+| Followed VODs | **Implemented M5** | followedVideos fan-out (cap 4, per-channel failure isolation, dedupe/newest merge) + Channels section | ui/following/videos | Cache TTL tuning; pagination beyond first page of follows |
 | Channel page + info | Partial | ChannelDetail/MobileChannelView: videos/clips; no About/panels/socials | ui/channel/{about,suggestions} | Helix users/channels + panels need GQL (API limitation for panels) |
 | VOD/clip browsing per channel | Already | ChannelDetail library, sort recent/views | ui/channel/videos | — |
 | Game/category discovery | Already | Categories grid, category streams | ui/games, ui/top | Add Top streams tab |
 | Search channels/streams/categories | Already | SearchView segmented kinds | ui/search/* | — |
-| Search games/videos/clips | Missing | No Helix search/videos or clips search | ui/search/{games,videos} | Add Helix endpoints + kinds |
+| Search games/videos/clips | **Partial M5 (API-limited)** | Videos/Clips kinds scoped by best-matching category (Helix has no global text search for videos/clips; UI states this) | ui/search/{games,videos} | Broadcaster-scoped clip search from channel page exists via library |
 | Tags & language filtering | Missing | Tags not decoded/filtered | StreamsSortDialog, FollowedChannelsSortDialog | Decode tags/language in Helix models; client-side filter |
 | Sorting options | Partial | Channel videos sort only, not persisted | sort dialogs | Persist + extend to streams/followed |
 | Teams | Missing | No teams API/UI | ui/team | Helix teams endpoints |
 | Recent searches | Partial | Stored (max 20), shown; no opt-out/delete | ui_store_recent_searches | Add prefs + delete UI |
-| Bookmarks/saved | Missing | favorites model exists, no UI (dead code); history/resume exist | ui/saved/{bookmarks,filters} | Bookmark model w/ timestamp + UI; revive favorites |
+| Bookmarks/saved | **Implemented M5** | ContentBookmark (timestamped, tolerant decode, near-dupe replace), player menu create, Downloads list/jump/delete; favorites revived via channel context menu | ui/saved/{bookmarks,filters} | Saved filters = M6; bookmark label editing |
 | Custom saved filters | Missing | — | ui/saved/filters | Saved filter model over stream lists |
 | Local organisation (pin/hide channels) | Missing | — | following sort/hide | Local lists in PersonalData |
 | Live notifications | Requires external service / Platform | No notifications code | LiveNotificationWorker (polling) | iOS: APNs server needed for reliability; BGAppRefresh best-effort only. Do not promise parity |
@@ -47,7 +47,7 @@ zero third-party dependencies. Xtra ≈67k lines Kotlin, 221 preference keys.
 | Emote picker/recent | **Implemented M3** | Picker sheet grouped provider/scope + Recent + search; recents persisted in Preferences (tolerant decode) | EmotesFragment, RecentEmotesDao | Device verification pending |
 | Replies | **Implemented M3** | Context-menu Reply both surfaces, quote bar + cancel, Helix reply_parent_message_id send; quote line rendered | Reply.kt | Device verification pending |
 | Timestamps | **Implemented M2** | Server timestamp from envelope metadata; short/with-seconds pref; receipt fallback | chat_timestamp_format | Remaining: 12/24h explicit pref (locale-driven now) |
-| VOD chat replay | API limitation / external | Explicitly no replay | ChatReplayManager (GQL) | Policy decision: undocumented GQL vs local capture |
+| VOD chat replay | API limitation / external (unchanged M5) | No replay; undocumented GQL deliberately not implemented; local live-capture deferred (needs content-ID mapping live->VOD, not clean) | ChatReplayManager (GQL) | Policy decision required from the maintainer before any data source |
 | Recent messages backfill | Requires external service | Starts empty; gaps lost | recent-messages.robotty.de | Opt-in third-party fetch + IRC parser |
 | Translation | Platform/API | — | ML Kit | Apple Translation iOS 18+ (unverified floor); cloud key option |
 | Filtering/ignored users | **Implemented M2** | ChatFilter keyword + ignored-login, prefs + Settings fields, empty = no filtering | SavedFiltersDao | Remaining: regex/highlight-word filters |
@@ -76,7 +76,7 @@ tokeniser + one message view across iOS/ChannelDetail/macOS. Tests written
 | Live/VOD/clip playback | Partial | AVPlayer via configured source/proxy only; no built-in Twitch extraction | ExoPlayer + GQL tokens | Source architecture retained (see E) |
 | Quality selection | Partial | Menu quality; proxy variant replaces item | player quality dialogs | preferredPeakBitRate for ABR where applicable |
 | Playback speed | **Implemented M4** | 0.5–2× menu + persisted pref; live drift warning + return-to-live | player menu | Device verification |
-| Seeking/timeline | Partial | ±10s VOD; no scrubber chapters | seekbar, chapters | Scrubber + chapters (API) |
+| Seeking/timeline | Partial (M5 chapters = API limitation) | Scrubber exists; Helix has no public game-chapters endpoint (verified 2026-12-14), stream markers need user:read:broadcast + broadcaster markers; timestamped bookmarks are the substitute | seekbar, chapters | Revisit if Twitch publishes chapters or scope approved |
 | Live-edge behaviour | **Improved M1** (was Missing) | LivePlaybackPolicy: distance measurement, bounded seek-to-edge, resume seek | live offset/catch-up prefs | Tune thresholds from device data |
 | Stall/freeze recovery | **Improved M1** (was Partial: 25s watchdog) | Stall tracker, seek-before-reload, metrics; bounded recovery existed | buffer prefs | Instrument stall frequency/duration on device |
 | A/V sync | Already (delegated) | AVPlayer single pipeline; policy never touches rate/rendering | ExoPlayer | Preserve; measure offset/drift in device tests |
@@ -90,7 +90,7 @@ tokeniser + one message view across iOS/ChannelDetail/macOS. Tests written
 | Viewer count/list | Partial | Count wired into watch details (M4, Helix streams); no list | PlayerViewerListDialog | Helix chatters (scope limits) |
 | Chat overlay/layout | Partial | Fullscreen overlay pref (M4); no opacity/width prefs | chat overlay prefs | Opacity/width prefs |
 | Resume positions/history | Already | Resume + watch history + interests ranking | positions | — |
-| Bookmarks in player | Missing | — | bookmark button | See A bookmarks |
+| Bookmarks in player | **Implemented M5** | Watch options menu 'Bookmark this position' (iOS) | bookmark button | macOS/tvOS entry points |
 | No restart on navigation | Partial | Controller retained; quality change replaces item/session | — | Preserve item across quality/nav where possible |
 
 ## D. Downloads & offline
@@ -98,11 +98,11 @@ tokeniser + one message view across iOS/ChannelDetail/macOS. Tests written
 | Feature | Status | Twitchy evidence | Xtra reference | Approach |
 |---|---|---|---|---|
 | VOD/clip downloads | Partial | Requires Twitchy Server source; offline MP4 playback exists | VideoDownloadService | Source-dependent; no fabricated capability |
-| Queue/progress/cancel/retry | Partial | Downloads.swift + DownloadsView retry/cancel/remove | DownloadDialog | Queue limits, clearer states |
-| Offline library/positions/metadata | Partial | Library + resume; metadata thin | downloads UI | Thumbnails/metadata enrichment |
-| Storage management | Partial | Stored bytes shown | download prefs | Per-item size, delete-all, cap |
-| Pause/resume/background | Missing | — | StreamDownloadService | URLSession background config, resume data |
-| Download prefs (Wi-Fi only, concurrency, quality) | Missing | — | download_preferences.xml | URLSessionConfiguration knobs |
+| Queue/progress/cancel/retry | **Implemented M5** | FIFO queue + concurrency pref, progress, cancel, auto-retry backoff 5/15/45s for transient errors + manual retry | DownloadDialog | Device verification |
+| Offline library/positions/metadata | **Improved M5** | Persisted metadata/thumbnails (existing) + per-download savedPosition saved/restored | downloads UI | Richer metadata (game, date) |
+| Storage management | **Implemented M5** | Total + per-item size (existing), delete-all-completed, storage-limit pref enforced at enqueue | download prefs | Eviction policy |
+| Pause/resume/background | **Implemented M5, unverified-device** | Pause keeps resume data (persisted), resume uses it, background URLSession per download, relaunch restores paused when resume data exists | StreamDownloadService | Background completion handler in app delegate; device verification |
+| Download prefs (Wi-Fi only, concurrency, quality) | **Implemented M5** | Settings > Downloads: concurrency 1-5, Wi-Fi only (allowsCellularAccess), storage limit; quality = existing preferredQuality | download_preferences.xml | — |
 | Live recording | Requires external service | — | live download w/ waits | Source-dependent |
 
 ## E. Sources, proxies, reliability

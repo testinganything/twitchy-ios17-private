@@ -301,6 +301,14 @@ struct MobilePlaybackOverlay: View {
                             download(type: type, id: id)
                         }.disabled(preparingDownload || !model.canDownload).accessibilityIdentifier("watch.download")
                         if !model.canDownload { Text("Downloads require an active Twitchy Server connection.") }
+                        Button("Bookmark this position", systemImage: "bookmark") {
+                            let seconds = model.playback.player.currentTime().seconds
+                            model.personal.addBookmark(.init(contentType: type, contentID: id,
+                                                             login: selection.login, channelName: selection.name,
+                                                             title: model.mobile.title,
+                                                             position: seconds.isFinite ? seconds : 0))
+                            downloadNotice = "Bookmarked at \(ContentBookmark.timestampLabel(seconds.isFinite ? seconds : 0)). Find it in Downloads."
+                        }.accessibilityIdentifier("watch.bookmark")
                     }
                 } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }
                     .accessibilityLabel("Stream options").accessibilityIdentifier("watch.options")

@@ -389,6 +389,8 @@ struct StreamCard: View {
 struct ChannelsView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = ""
+    @State private var followedVideos: [Video] = []
+    @State private var followedVideosLoaded = false
     var body: some View {
         Group {
             if !model.startupComplete || (model.loading && model.channels.isEmpty) { DiscoverySkeleton(style: .channels).padding(24) }
@@ -402,9 +404,29 @@ struct ChannelsView: View {
                         Button { model.open(login: channel.broadcasterLogin, name: channel.broadcasterName, id: channel.id) } label: {
                             HStack { DiscoveryImage(model.avatars[channel.id], symbol: "person.crop.circle").frame(width: 44, height: 44).clipShape(Circle()); VStack(alignment: .leading) { Text(channel.broadcasterName).font(.headline); Text(live?.gameName ?? "Offline").font(.caption).foregroundStyle(.secondary) }; Spacer(); if let live { Text("LIVE · \(live.viewerCount.formatted())").font(.caption.bold()).foregroundStyle(TwitchyTheme.live) } }
                         }.buttonStyle(.plain).padding(.vertical, 6)
+                        .contextMenu {
+                            Button(model.personal.data.favorites.contains(channel.broadcasterLogin.lowercased()) ? "Remove favourite" : "Favourite channel",
+                                   systemImage: model.personal.data.favorites.contains(channel.broadcasterLogin.lowercased()) ? "star.slash" : "star") {
+                                model.personal.favorite(channel.broadcasterLogin.lowercased())
+                            }
+                        }
                     }
                     if model.channelsCursor != nil { Button("Load more channels") { Task { await model.moreChannels() } } }
-                }.searchable(text: $filter, prompt: "Filter followed channels").refreshable { await model.refresh() }
+                    if !followedVideos.isEmpty {
+                        Section("Latest VODs from followed channels") {
+                            ForEach(followedVideos) { video in
+                                Button { model.selectedChannel = .init(login: video.userLogin, name: video.userName ?? video.userLogin, contentType: "vod", contentID: video.id) } label: {
+                                    HStack { DiscoveryImage(URL(string: video.thumbnailUrl.replacingOccurrences(of: "%{width}", with: "320").replacingOccurrences(of: "%{height}", with: "180"))).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 8)); VStack(alignment: .leading, spacing: 3) { Text(video.title).font(.subheadline).lineLimit(2); Text(video.userName ?? video.userLogin).font(.caption).foregroundStyle(.secondary) } }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }.searchable(text: $filter, prompt: "Filter followed channels").refreshable { await model.refresh(); followedVideosLoaded = false }
+                .task(id: model.channels.map(\.id).joined(separator: ",")) {
+                    guard !followedVideosLoaded, let api = model.api, !model.channels.isEmpty else { return }
+                    followedVideos = await api.followedVideos(channelIDs: model.channels.map(\.id))
+                    followedVideosLoaded = true
+                }
             }
         }
     }
