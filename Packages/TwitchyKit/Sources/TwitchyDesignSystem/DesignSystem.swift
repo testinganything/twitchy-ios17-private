@@ -1,4 +1,5 @@
 import SwiftUI
+import TwitchyCore
 #if os(macOS)
 import AppKit
 #else
@@ -14,6 +15,8 @@ public enum TwitchyTheme {
     public static let live = Color(hex: 0x00C896)
     public static let error = Color(hex: 0xEB0400)
     public static let spacing: CGFloat = 20
+    /// M7 user-selected accent; purple preserves the original accent.
+    public static func accentColor(_ choice: AccentChoice) -> Color { Color(hex: choice.hex) }
 }
 extension Color {
     public init(adaptiveDark dark: UInt32, light: UInt32) {

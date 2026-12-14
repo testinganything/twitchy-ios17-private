@@ -105,6 +105,19 @@ public struct Preferences: Codable, Sendable, Equatable {
     /// live notifications via background refresh (default off).
     public var recentSearchesEnabled = true
     public var liveNotifications = false
+    /// M7 appearance/layout. Raw values of the SettingsSupport enums;
+    /// unknown values fall back to defaults at decode. `appearanceMode`
+    /// supersedes `darkTheme` (kept in sync for older builds/sync).
+    public var appearanceMode = AppearanceMode.dark.rawValue
+    public var accentChoice = AccentChoice.purple.rawValue
+    public var listDensity = ListDensity.regular.rawValue
+    public var thumbnailSize = ThumbnailSize.medium.rawValue
+    public var chatPosition = ChatPosition.below.rawValue
+    /// Seconds before player controls auto-hide; 0 = never.
+    public var controlsAutoHideSeconds = 4.0
+    /// HomeSection raw values in display order; empty = default order.
+    public var homeSectionsOrder: [String] = []
+    public var hiddenHomeSections: [String] = []
     public init() {}
 
     // Tolerant decode: preferences saved by older builds (missing newer
@@ -120,6 +133,8 @@ public struct Preferences: Codable, Sendable, Equatable {
         case maxConcurrentDownloads, downloadStorageLimitGB, downloadsWiFiOnly
         case streamLanguage, streamTags, streamMinimumViewers, streamSort
         case channelSort, categorySort, recentSearchesEnabled, liveNotifications
+        case appearanceMode, accentChoice, listDensity, thumbnailSize
+        case chatPosition, controlsAutoHideSeconds, homeSectionsOrder, hiddenHomeSections
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -163,7 +178,35 @@ public struct Preferences: Codable, Sendable, Equatable {
         categorySort = try container.decodeIfPresent(String.self, forKey: .categorySort) ?? defaults.categorySort
         recentSearchesEnabled = try container.decodeIfPresent(Bool.self, forKey: .recentSearchesEnabled) ?? defaults.recentSearchesEnabled
         liveNotifications = try container.decodeIfPresent(Bool.self, forKey: .liveNotifications) ?? defaults.liveNotifications
+        // M7 migration: pre-M7 files have darkTheme but no appearanceMode.
+        if let raw = try container.decodeIfPresent(String.self, forKey: .appearanceMode),
+           AppearanceMode(rawValue: raw) != nil {
+            appearanceMode = raw
+        } else {
+            appearanceMode = AppearanceMode.migrated(darkTheme: darkTheme).rawValue
+        }
+        accentChoice = Self.valid(try container.decodeIfPresent(String.self, forKey: .accentChoice),
+                                  AccentChoice.self, defaults.accentChoice)
+        listDensity = Self.valid(try container.decodeIfPresent(String.self, forKey: .listDensity),
+                                 ListDensity.self, defaults.listDensity)
+        thumbnailSize = Self.valid(try container.decodeIfPresent(String.self, forKey: .thumbnailSize),
+                                   ThumbnailSize.self, defaults.thumbnailSize)
+        chatPosition = Self.valid(try container.decodeIfPresent(String.self, forKey: .chatPosition),
+                                  ChatPosition.self, defaults.chatPosition)
+        controlsAutoHideSeconds = min(30, max(0, try container.decodeIfPresent(Double.self, forKey: .controlsAutoHideSeconds) ?? defaults.controlsAutoHideSeconds))
+        homeSectionsOrder = try container.decodeIfPresent([String].self, forKey: .homeSectionsOrder) ?? defaults.homeSectionsOrder
+        hiddenHomeSections = try container.decodeIfPresent([String].self, forKey: .hiddenHomeSections) ?? defaults.hiddenHomeSections
     }
+    private static func valid<T: RawRepresentable>(_ raw: String?, _ type: T.Type, _ fallback: String) -> String where T.RawValue == String {
+        guard let raw, T(rawValue: raw) != nil else { return fallback }
+        return raw
+    }
+    // Typed M7 accessors (raw storage stays tolerant).
+    public var appearance: AppearanceMode { AppearanceMode(rawValue: appearanceMode) ?? .dark }
+    public var accent: AccentChoice { AccentChoice(rawValue: accentChoice) ?? .purple }
+    public var density: ListDensity { ListDensity(rawValue: listDensity) ?? .regular }
+    public var thumbnails: ThumbnailSize { ThumbnailSize(rawValue: thumbnailSize) ?? .medium }
+    public var chatLayout: ChatPosition { ChatPosition(rawValue: chatPosition) ?? .below }
 }
 public struct WatchSession: Codable, Identifiable, Sendable, Equatable {
     public var id: UUID

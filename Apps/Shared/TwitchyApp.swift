@@ -17,8 +17,10 @@ import AVKit
     }
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model).tint(TwitchyTheme.accent)
-                .preferredColorScheme(model.personal.data.preferences.darkTheme ? .dark : nil)
+            RootView().environment(model)
+                .tint(TwitchyTheme.accentColor(model.personal.data.preferences.accent))
+                .preferredColorScheme(model.personal.data.preferences.appearance == .dark ? .dark
+                                      : model.personal.data.preferences.appearance == .light ? .light : nil)
                 .task { await model.startup() }
         }
         #if os(macOS)

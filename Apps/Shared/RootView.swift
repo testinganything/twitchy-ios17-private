@@ -313,30 +313,12 @@ struct HomeView: View {
                 if model.api == nil { LoginPrompt() }
                 else {
                     StreamFilterBar(streams: model.streams + model.followedStreams)
-                    #if os(iOS)
-                    if let featured = model.recommendedStreams.first ?? model.followedStreams.first ?? model.streams.first {
-                        VStack(alignment: .leading, spacing: 12) {
-                            StreamCard(stream: featured)
-                        }
+                    ForEach(HomeSection.visible(order: model.personal.data.preferences.homeSectionsOrder,
+                                                hidden: model.personal.data.preferences.hiddenHomeSections),
+                            id: \.rawValue) { section in
+                        homeSection(section)
                     }
-                    #endif
-                    if !model.recommendedStreams.isEmpty { StreamSection(title: "For you · Live now", streams: model.browsed(model.recommendedStreams)) }
-                    if !model.followedStreams.isEmpty { StreamSection(title: "Following · Live now", streams: model.browsed(model.followedStreams)) }
-                    #if os(tvOS)
-                    let resumable = model.personal.data.history.filter { $0.contentID != nil && $0.position > 0 }
-                    if !resumable.isEmpty {
-                        Text("Continue Watching").font(.title2.bold())
-                        ForEach(resumable) { entry in Button { model.selectedChannel = .init(login: entry.login, name: entry.title, contentType: entry.contentType, contentID: entry.contentID, resumePosition: entry.position) } label: { Label("\(entry.title) · \(Int(entry.position))s", systemImage: "play.circle") } }
-                    }
-                    if !model.personal.data.history.isEmpty { localSection("Recently watched", logins: model.personal.data.history.prefix(8).map(\.login)) }
-                    #else
-                    if !model.personal.data.history.isEmpty { WatchHistoryRow() }
-                    #endif
-                    StreamSection(title: "Popular right now", streams: model.browsed(model.streams))
                     if model.streamsCursor != nil { Button("Load more streams") { Task { await model.moreStreams() } } }
-                    Text("Popular categories").font(.title2.bold())
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 190))], spacing: 20) { ForEach(StreamBrowsing.sortCategories(model.categories, by: model.categorySort)) { category in NavigationLink { CategoryDetail(category: category) } label: { VStack(alignment: .leading) { DiscoveryImage(URL(string: category.boxArtUrl.replacingOccurrences(of: "{width}", with: "285").replacingOccurrences(of: "{height}", with: "380"))).aspectRatio(0.75, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10)); Text(category.name).font(.headline).lineLimit(1) } }.buttonStyle(.plain)
-                        .contextMenu { CategoryFollowButton(category: category) } } }
                     if model.streams.isEmpty && !model.loading { EmptyState("No streams loaded", detail: "Refresh to try Twitch again.") }
                 }
                 }
@@ -344,21 +326,56 @@ struct HomeView: View {
         }.refreshable { await model.restoreLibrary() }
     }
 
+
+    @ViewBuilder private func homeSection(_ section: HomeSection) -> some View {
+        switch section {
+        case .featured:
+            #if os(iOS)
+            if let featured = model.recommendedStreams.first ?? model.followedStreams.first ?? model.streams.first {
+                VStack(alignment: .leading, spacing: 12) { StreamCard(stream: featured) }
+            }
+            #else
+            EmptyView()
+            #endif
+        case .recommended:
+            if !model.recommendedStreams.isEmpty { StreamSection(title: "For you · Live now", streams: model.browsed(model.recommendedStreams)) }
+        case .following:
+            if !model.followedStreams.isEmpty { StreamSection(title: "Following · Live now", streams: model.browsed(model.followedStreams)) }
+        case .history:
+            #if os(tvOS)
+            let resumable = model.personal.data.history.filter { $0.contentID != nil && $0.position > 0 }
+            if !resumable.isEmpty {
+                Text("Continue Watching").font(.title2.bold())
+                ForEach(resumable) { entry in Button { model.selectedChannel = .init(login: entry.login, name: entry.title, contentType: entry.contentType, contentID: entry.contentID, resumePosition: entry.position) } label: { Label("\(entry.title) · \(Int(entry.position))s", systemImage: "play.circle") } }
+            }
+            if !model.personal.data.history.isEmpty { localSection("Recently watched", logins: model.personal.data.history.prefix(8).map(\.login)) }
+            #else
+            if !model.personal.data.history.isEmpty { WatchHistoryRow() }
+            #endif
+        case .popular:
+            StreamSection(title: "Popular right now", streams: model.browsed(model.streams))
+        case .categories:
+            Text("Popular categories").font(.title2.bold())
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 190))], spacing: 20) { ForEach(StreamBrowsing.sortCategories(model.categories, by: model.categorySort)) { category in NavigationLink { CategoryDetail(category: category) } label: { VStack(alignment: .leading) { DiscoveryImage(URL(string: category.boxArtUrl.replacingOccurrences(of: "{width}", with: "285").replacingOccurrences(of: "{height}", with: "380"))).aspectRatio(0.75, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10)); Text(category.name).font(.headline).lineLimit(1) } }.buttonStyle(.plain)
+                .contextMenu { CategoryFollowButton(category: category) } } }
+        }
+    }
     #if os(tvOS)
     private func localSection(_ title: String, logins: [String]) -> some View { VStack(alignment: .leading, spacing: 12) { Text(title).font(.title2.bold()); ScrollView(.horizontal) { HStack { ForEach(logins, id: \.self) { login in Button { model.open(login: login, name: login) } label: { Label(login, systemImage: "person.crop.circle").padding(14).background(TwitchyTheme.secondary, in: RoundedRectangle(cornerRadius: 10)) }.buttonStyle(.plain) } } } } }
     #endif
 }
 struct StreamSection: View {
+    @Environment(AppModel.self) private var model
     var title: String; var streams: [TwitchStream]
     var onSelect: ((TwitchStream) -> Void)? = nil
     private var columns: [GridItem] {
         #if os(iOS)
-        [GridItem(.adaptive(minimum: 155, maximum: 440))]
+        [GridItem(.adaptive(minimum: model.personal.data.preferences.thumbnails.gridMinimumWidth, maximum: 440))]
         #else
         [GridItem(.adaptive(minimum: 270, maximum: 440))]
         #endif
     }
-    var body: some View { VStack(alignment: .leading, spacing: 16) { Text(title).font(.title2.bold()); LazyVGrid(columns: columns, spacing: 24) { ForEach(streams) { StreamCard(stream: $0, onSelect: onSelect) } } } }
+    var body: some View { VStack(alignment: .leading, spacing: 16) { Text(title).font(.title2.bold()); LazyVGrid(columns: columns, spacing: model.personal.data.preferences.density.gridSpacing) { ForEach(streams) { StreamCard(stream: $0, onSelect: onSelect) } } } }
 }
 struct StreamCard: View {
     @Environment(AppModel.self) private var model
@@ -429,8 +446,8 @@ struct ChannelsView: View {
                     ForEach(organisedChannels) { channel in
                         let live = model.followedStreams.first { $0.userId == channel.id }
                         Button { model.open(login: channel.broadcasterLogin, name: channel.broadcasterName, id: channel.id) } label: {
-                            HStack { DiscoveryImage(model.avatars[channel.id], symbol: "person.crop.circle").frame(width: 44, height: 44).clipShape(Circle()); VStack(alignment: .leading) { Text(channel.broadcasterName).font(.headline); Text(live?.gameName ?? "Offline").font(.caption).foregroundStyle(.secondary) }; Spacer(); if let live { Text("LIVE · \(live.viewerCount.formatted())").font(.caption.bold()).foregroundStyle(TwitchyTheme.live) } }
-                        }.buttonStyle(.plain).padding(.vertical, 6)
+                            HStack { DiscoveryImage(model.avatars[channel.id], symbol: "person.crop.circle").frame(width: model.personal.data.preferences.density.avatarSize, height: model.personal.data.preferences.density.avatarSize).clipShape(Circle()); VStack(alignment: .leading) { Text(channel.broadcasterName).font(.headline); Text(live?.gameName ?? "Offline").font(.caption).foregroundStyle(.secondary) }; Spacer(); if let live { Text("LIVE · \(live.viewerCount.formatted())").font(.caption.bold()).foregroundStyle(TwitchyTheme.live) } }
+                        }.buttonStyle(.plain).padding(.vertical, model.personal.data.preferences.density.rowPadding)
                         .contextMenu {
                             Button(model.personal.data.favorites.contains(channel.broadcasterLogin.lowercased()) ? "Remove favourite" : "Favourite channel",
                                    systemImage: model.personal.data.favorites.contains(channel.broadcasterLogin.lowercased()) ? "star.slash" : "star") {
@@ -455,7 +472,7 @@ struct ChannelsView: View {
                         Section("Latest VODs from followed channels") {
                             ForEach(followedVideos) { video in
                                 Button { model.selectedChannel = .init(login: video.userLogin, name: video.userName ?? video.userLogin, contentType: "vod", contentID: video.id) } label: {
-                                    HStack { DiscoveryImage(URL(string: video.thumbnailUrl.replacingOccurrences(of: "%{width}", with: "320").replacingOccurrences(of: "%{height}", with: "180"))).frame(width: 96, height: 54).clipShape(RoundedRectangle(cornerRadius: 8)); VStack(alignment: .leading, spacing: 3) { Text(video.title).font(.subheadline).lineLimit(2); Text(video.userName ?? video.userLogin).font(.caption).foregroundStyle(.secondary) } }
+                                    HStack { DiscoveryImage(URL(string: video.thumbnailUrl.replacingOccurrences(of: "%{width}", with: "320").replacingOccurrences(of: "%{height}", with: "180"))).frame(width: model.personal.data.preferences.thumbnails.rowThumbnailWidth, height: model.personal.data.preferences.thumbnails.rowThumbnailWidth * 9 / 16).clipShape(RoundedRectangle(cornerRadius: 8)); VStack(alignment: .leading, spacing: 3) { Text(video.title).font(.subheadline).lineLimit(2); Text(video.userName ?? video.userLogin).font(.caption).foregroundStyle(.secondary) } }
                                 }.buttonStyle(.plain)
                             }
                         }

@@ -1,5 +1,12 @@
 import SwiftUI
+import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 import TwitchyCore
+import TwitchyPlayback
 import TwitchyAPI
 import TwitchySources
 import TwitchyDesignSystem
@@ -32,6 +39,7 @@ struct ProfileView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var settingsQuery = ""
     #if os(macOS)
     @AppStorage(DiscordPresence.enabledKey) private var discordEnabled = false
     @AppStorage(DiscordPresence.applicationIDKey) private var discordApplicationID = ""
@@ -40,8 +48,26 @@ struct SettingsView: View {
         @Bindable var model = model
         @Bindable var personal = model.personal
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
+                if !settingsQuery.isEmpty {
+                    Section("Matching settings") {
+                        let matches = SettingsRegistry.search(settingsQuery)
+                        if matches.isEmpty { Text("No settings match “\(settingsQuery)”.").foregroundStyle(.secondary) }
+                        ForEach(matches) { descriptor in
+                            Button {
+                                withAnimation(model.personal.data.preferences.reduceMotion ? nil : .easeInOut) {
+                                    proxy.scrollTo(descriptor.id, anchor: .top)
+                                }
+                            } label: {
+                                HStack { Text(descriptor.title); Spacer(); Text(descriptor.section).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            .accessibilityLabel("\(descriptor.title), in \(descriptor.section)")
+                        }
+                    }
+                }
                 Section("Twitch account") {
+                    Color.clear.frame(height: 0).id("account").accessibilityHidden(true)
                     Text(model.auth.session.map { "Signed in as @\($0.login)" } ?? "Connect your Twitch account").font(.headline)
                     Text(model.accountStatus).foregroundStyle(.secondary)
                     if model.auth.deviceCode == nil {
@@ -70,14 +96,28 @@ struct SettingsView: View {
                     if model.auth.session != nil { Button("Sign out", role: .destructive) { Task { model.chat.disconnect(); await model.auth.logout(); await model.refresh() } } }
                     if let error = model.auth.error, !model.isOffline { Notice(error) }
                 }
-                Section("Sources") { NavigationLink { SourcesView() } label: { Label("Streaming sources", systemImage: "server.rack") }; Text(model.sources.active?.name ?? "No streaming source selected").foregroundStyle(.secondary) }
+                Section("Sources") {
+                    Color.clear.frame(height: 0).id("sources").accessibilityHidden(true)
+                    NavigationLink { SourcesView() } label: { Label("Streaming sources", systemImage: "server.rack") }; Text(model.sources.active?.name ?? "No streaming source selected").foregroundStyle(.secondary) }
                 Section("iCloud Sync") {
+                    Color.clear.frame(height: 0).id("icloud").accessibilityHidden(true)
                     Label(model.sync.cloud.status, systemImage: "icloud")
                     if let date = model.sync.cloud.lastSyncedAt { Text("Last synced \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary) }
                     Button("Sync now") { Task { await model.sync.sync() } }.disabled(model.sync.cloud.isSyncing)
                     Text("Sources and their access tokens, your Twitch Client ID, preferences, searches and watch history sync through your iCloud account. Sign in to Twitch separately on each device. Downloaded files stay on this device.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Playback") {
+                    Color.clear.frame(height: 0).id("quality").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("autoplay").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("pip").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("retry").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("speed").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("backgroundAudio").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("chatOverlay").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("chatPosition").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("controlsAutoHide").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("videoFill").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("playerButtons").accessibilityHidden(true)
                     Picker("Preferred quality", selection: $personal.data.preferences.preferredQuality) {
                         Text("Best").tag("auto")
                         ForEach(model.playback.qualities.filter { $0 != "auto" }, id: \.self) { Text($0).tag($0) }
@@ -95,6 +135,15 @@ struct SettingsView: View {
                     Text("Keep audio playing when the app is backgrounded and Picture in Picture is unavailable. Turning this off pauses playback shortly after backgrounding.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Chat overlay in fullscreen", isOn: $personal.data.preferences.chatOverlay)
+                    Picker("Chat position", selection: $personal.data.preferences.chatPosition) {
+                        ForEach(ChatPosition.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Text("Right-side chat applies on wide screens (landscape or iPad); portrait always shows chat below the video.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Picker("Hide player controls after", selection: $personal.data.preferences.controlsAutoHideSeconds) {
+                        Text("Never").tag(0.0)
+                        ForEach([2.0, 4.0, 6.0, 10.0], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+                    }
                     Toggle("Fill video (crop to screen)", isOn: $personal.data.preferences.videoFill)
                     NavigationLink("Player buttons") {
                         List {
@@ -123,6 +172,7 @@ struct SettingsView: View {
                 }
                 #endif
                 Section("Downloads") {
+                    Color.clear.frame(height: 0).id("downloads").accessibilityHidden(true)
                     Stepper("Simultaneous downloads: \(personal.data.preferences.maxConcurrentDownloads)",
                             value: $personal.data.preferences.maxConcurrentDownloads, in: 1...5)
                     Toggle("Wi-Fi only downloads", isOn: $personal.data.preferences.downloadsWiFiOnly)
@@ -134,6 +184,7 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Chat") {
+                    Color.clear.frame(height: 0).id("chat").accessibilityHidden(true)
                     Toggle("Show chat", isOn: $personal.data.preferences.showChat)
                     #if os(tvOS)
                     Picker("Chat font size", selection: $personal.data.preferences.chatFontSize) { ForEach([14.0, 18.0, 22.0, 26.0], id: \.self) { Text(String(Int($0))).tag($0) } }
@@ -168,8 +219,36 @@ struct SettingsView: View {
                         set: { personal.data.preferences.chatIgnoredUsers = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty } }))
                 }
                 Section("Downloads") { Text("Stored: \(ByteCountFormatter.string(fromByteCount: model.downloads.storageBytes, countStyle: .file))"); Text("Authorized media only. Transfers stay local. Apple TV does not store offline downloads.").font(.caption).foregroundStyle(.secondary) }
-                Section("Appearance") { Toggle("Dark theme", isOn: $personal.data.preferences.darkTheme); Toggle("Reduce animations", isOn: $personal.data.preferences.reduceMotion) }
+                Section("Appearance") {
+                    Color.clear.frame(height: 0).id("appearance").accessibilityHidden(true)
+                    Picker("Theme", selection: Binding(
+                        get: { personal.data.preferences.appearanceMode },
+                        set: { raw in
+                            personal.data.preferences.appearanceMode = raw
+                            personal.data.preferences.darkTheme = (raw == AppearanceMode.dark.rawValue)
+                        })) {
+                        ForEach(AppearanceMode.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Picker("Accent colour", selection: $personal.data.preferences.accentChoice) {
+                        ForEach(AccentChoice.allCases, id: \.rawValue) { choice in
+                            Label(choice.label, systemImage: "circle.fill")
+                                .foregroundStyle(TwitchyTheme.accentColor(choice)).tag(choice.rawValue)
+                        }
+                    }
+                    Picker("List density", selection: $personal.data.preferences.listDensity) {
+                        ForEach(ListDensity.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Picker("Thumbnail size", selection: $personal.data.preferences.thumbnailSize) {
+                        ForEach(ThumbnailSize.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Toggle("Reduce animations", isOn: $personal.data.preferences.reduceMotion)
+                    Text("Reduce animations also follows the system Reduce Motion setting for animated emotes and transitions.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    NavigationLink("Home sections") { HomeSectionsSettingsView() }
+                        .id("homeSections")
+                }
                 Section("Browsing") {
+                    Color.clear.frame(height: 0).id("browsing").accessibilityHidden(true)
                     Picker("Stream language", selection: $personal.data.preferences.streamLanguage) {
                         Text("Any language").tag("")
                         ForEach(StreamLanguages.common, id: \.code) { language in
@@ -207,11 +286,21 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     #endif
                 }
+                Section("Data") {
+                    Color.clear.frame(height: 0).id("backup").accessibilityHidden(true)
+                    Color.clear.frame(height: 0).id("diagnostics").accessibilityHidden(true)
+                    NavigationLink("Backup & restore") { BackupSettingsView() }
+                    NavigationLink("Diagnostics") { DiagnosticsSettingsView() }
+                    Text("Backups contain preferences and personal data only — never sign-in tokens, source credentials, or your Twitch Client ID.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section {
+                    Color.clear.frame(height: 0).id("advanced").accessibilityHidden(true)
                     NavigationLink { AdvancedSettingsView() } label: { Label("Advanced", systemImage: "gearshape.2") }
                         .accessibilityIdentifier("settings.advanced")
                 }
                 Section("About") {
+                    Color.clear.frame(height: 0).id("about").accessibilityHidden(true)
                     Text("Twitchy 0.1.0 (1) · Rafael Reverberi")
                     NavigationLink("Privacy") { LegalView(title: "Privacy", text: "Twitch authentication and metadata go directly to Twitch. Your configured streaming source receives playback and authorized download requests, plus its own credentials. Twitch credentials are never sent to it. Twitch sign-in stays in device-only Keychain entries. With a provisioned iCloud build, sources including their access tokens, preferences, public app settings, recent searches and watch history sync through encrypted private CloudKit records. The offline sync journal is encrypted; imported source tokens enter the source Keychain. Downloads stay local. Viewing time is used locally to rank live channels. No analytics is collected. Chat history is held only in bounded memory.") }
                     NavigationLink("License & acknowledgments") { LegalView(title: "License", text: "Original Twitchy code is licensed under the MIT License. Copyright © 2026 Rafael Reverberi. Permission is granted to use, copy, modify, merge, publish, distribute, sublicense and sell copies subject to preserving the copyright and license notice. Software is provided AS IS without warranty. Uses Apple system frameworks; no third-party runtime packages. Twitchy is not affiliated with or endorsed by Twitch.") }
@@ -221,7 +310,9 @@ struct SettingsView: View {
             #if !os(tvOS)
             .formStyle(.grouped)
             #endif
+            .searchable(text: $settingsQuery, prompt: "Search settings")
             .navigationTitle("Settings").toolbar { ToolbarItem { Button("Done") { dismiss() } } }
+            }
         }
         #if os(macOS)
         .frame(width: 720, height: 780)
@@ -422,6 +513,233 @@ struct SourceEditor: View {
     }
 
 }
+
+// MARK: - M7 Home sections editor
+
+struct HomeSectionsSettingsView: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var personal = model.personal
+        let ordered = HomeSection.ordered(order: personal.data.preferences.homeSectionsOrder)
+        List {
+            Section {
+                ForEach(ordered, id: \.rawValue) { section in
+                    HStack {
+                        Text(section.label)
+                        Spacer()
+                        Toggle("Show \(section.label)", isOn: Binding(
+                            get: { !personal.data.preferences.hiddenHomeSections.contains(section.rawValue) },
+                            set: { shown in
+                                personal.data.preferences.hiddenHomeSections = shown
+                                    ? personal.data.preferences.hiddenHomeSections.filter { $0 != section.rawValue }
+                                    : personal.data.preferences.hiddenHomeSections + [section.rawValue]
+                            }))
+                        .labelsHidden()
+                        .accessibilityLabel("Show \(section.label) on Home")
+                    }
+                }
+                .onMove { offsets, destination in
+                    var raw = ordered.map(\.rawValue)
+                    raw.move(fromOffsets: offsets, toOffset: destination)
+                    personal.data.preferences.homeSectionsOrder = raw
+                }
+            } footer: {
+                Text("Drag to reorder Home sections, or turn a section off to hide it. Empty sections stay hidden automatically.")
+            }
+            Section {
+                Button("Reset to default order") {
+                    personal.data.preferences.homeSectionsOrder = []
+                    personal.data.preferences.hiddenHomeSections = []
+                }
+            }
+        }
+        .navigationTitle("Home sections")
+        #if os(iOS)
+        .toolbar { EditButton() }
+        #endif
+    }
+}
+
+// MARK: - M7 Backup & restore
+
+struct BackupFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+struct BackupSettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var pendingImport: BackupDocument?
+    @State private var message: String?
+    var body: some View {
+        Form {
+            Section("Export") {
+                Button("Export backup…") { exporting = true }
+                Text("Exports preferences, favourites, bookmarks, followed games, saved filters, pinned/hidden channels, recent searches and watch history as a JSON file (backup format version \(BackupDocument.currentVersion)).")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Excluded: Twitch sign-in tokens, source access tokens, proxy configuration, and your Twitch Client ID (not secret, but left out so the file carries no account configuration).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Restore") {
+                Button("Import backup…") { importing = true }
+                Text("Importing replaces preferences and the personal data listed above. Sign-in, Client ID and sources stay unchanged. You'll be asked to confirm first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let message { Section { Notice(message) } }
+        }
+        .navigationTitle("Backup & restore")
+        .fileExporter(isPresented: $exporting,
+                      document: BackupFileDocument(data: (try? BackupDocument(personal: model.personal.data).encoded()) ?? Data()),
+                      contentType: .json,
+                      defaultFilename: "Twitchy-backup") { result in
+            switch result {
+            case .success: message = "Backup exported."
+            case .failure(let error): message = "Export failed: \(error.localizedDescription)"
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                do {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    pendingImport = try BackupDocument.decoded(from: Data(contentsOf: url))
+                } catch {
+                    message = "Import failed: \(error.localizedDescription)"
+                }
+            case .failure(let error):
+                message = "Import failed: \(error.localizedDescription)"
+            }
+        }
+        .confirmationDialog("Restore this backup?",
+                            isPresented: Binding(get: { pendingImport != nil },
+                                                 set: { if !$0 { pendingImport = nil } }),
+                            titleVisibility: .visible) {
+            Button("Restore backup", role: .destructive) {
+                if let pendingImport {
+                    model.personal.data = pendingImport.applied(to: model.personal.data)
+                    message = "Backup restored."
+                }
+                pendingImport = nil
+            }
+            Button("Cancel", role: .cancel) { pendingImport = nil }
+        } message: {
+            Text(pendingImport?.summary ?? "")
+        }
+    }
+}
+
+// MARK: - M7 Diagnostics
+
+struct DiagnosticsSettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var copied = false
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(version) (\(build))"
+    }
+    private var report: String {
+        var lines = ["Twitchy diagnostics", "Version: \(appVersion)"]
+        lines.append("Account: \(model.auth.session == nil ? "signed out" : "signed in")")
+        lines.append("Chat: \(model.chat.status)")
+        for row in DiagnosticsFormatter.rows(state: model.playback.state.rawValue,
+                                             liveDistance: model.playback.liveDistanceSeconds,
+                                             latency: model.playback.estimatedLatencySeconds,
+                                             stalls: model.playback.stallEpisodeCount,
+                                             source: model.playback.providerName,
+                                             quality: model.playback.qualityLabel) {
+            lines.append("Playback \(row.0): \(row.1)")
+        }
+        for source in model.sources.sources {
+            let health = model.sources.availability[source.id].map { $0 ? "available" : "unavailable" } ?? "not checked"
+            lines.append("Source \(source.name): \(source.enabled ? health : "disabled") · \(source.connectionStatus)")
+        }
+        lines.append("Downloads storage: \(ByteCountFormatter.string(fromByteCount: model.downloads.storageBytes, countStyle: .file))")
+        lines.append("Recent errors:")
+        if model.diagnostics.entries.isEmpty { lines.append("  (none this session)") }
+        for entry in model.diagnostics.entries {
+            lines.append("  [\(entry.date.formatted(date: .omitted, time: .standard))] \(entry.category): \(entry.message)")
+        }
+        return lines.joined(separator: "\n")
+    }
+    var body: some View {
+        List {
+            Section("App") {
+                LabeledContent("Version", value: appVersion)
+                LabeledContent("Account", value: model.auth.session == nil ? "Signed out" : "Signed in")
+                LabeledContent("Chat connection", value: model.chat.status)
+                LabeledContent("Downloads storage",
+                               value: ByteCountFormatter.string(fromByteCount: model.downloads.storageBytes, countStyle: .file))
+            }
+            Section("Playback") {
+                ForEach(Array(DiagnosticsFormatter.rows(state: model.playback.state.rawValue,
+                                                        liveDistance: model.playback.liveDistanceSeconds,
+                                                        latency: model.playback.estimatedLatencySeconds,
+                                                        stalls: model.playback.stallEpisodeCount,
+                                                        source: model.playback.providerName,
+                                                        quality: model.playback.qualityLabel).enumerated()),
+                        id: \.offset) { _, row in
+                    LabeledContent(row.0, value: row.1)
+                }
+            }
+            Section("Sources") {
+                if model.sources.sources.isEmpty { Text("No sources configured").foregroundStyle(.secondary) }
+                ForEach(model.sources.sources) { source in
+                    LabeledContent(source.name,
+                                   value: source.enabled
+                                       ? (model.sources.availability[source.id].map { $0 ? "Available" : "Unavailable" } ?? "Not checked")
+                                       : "Disabled")
+                }
+            }
+            Section("Recent errors (this session)") {
+                if model.diagnostics.entries.isEmpty {
+                    Text("No errors recorded.").foregroundStyle(.secondary)
+                }
+                ForEach(model.diagnostics.entries.reversed()) { entry in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.message).font(.callout)
+                        Text("\(entry.category) · \(entry.date.formatted(date: .omitted, time: .standard))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !model.diagnostics.entries.isEmpty {
+                    Button("Clear log", role: .destructive) { model.diagnostics.clear() }
+                }
+            }
+            Section {
+                Button(copied ? "Copied" : "Copy diagnostics report") {
+                    #if os(iOS)
+                    UIPasteboard.general.string = report
+                    #elseif os(macOS)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(report, forType: .string)
+                    #endif
+                    copied = true
+                }
+                Text("The report contains versions, connection states and recent error messages only — no tokens, passwords, Client ID, or source credentials.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Diagnostics")
+        .task {
+            if let error = model.playback.error { model.diagnostics.record("Playback", error) }
+            if let error = model.chat.error { model.diagnostics.record("Chat", error) }
+            if let error = model.sources.error { model.diagnostics.record("Sources", error) }
+            if let error = model.auth.error { model.diagnostics.record("Account", error) }
+        }
+    }
+}
+
 
 #Preview { SettingsView().environment(AppModel()) }
 

@@ -117,10 +117,29 @@ No milestone claims parity for features whose underlying function is absent.
 - Remaining: device verification (background refresh timing, follow
   mutation against real account, follower-count scope behaviour).
 
-## M7 — Settings & polish (priorities 7, 10)
-Preference-driven theme/accent/density, layout prefs, searchable
-settings registry, backup/restore export, diagnostics screen.
-Localisation only if the maintainer prioritises it.
+## M7 — Settings & polish (priorities 7, 10) ✅ implemented (this change)
+- Theme system/dark/light with tolerant darkTheme migration (kept in
+  sync), 7 accent colours applied as app tint, list density +
+  thumbnail size applied to stream grids, channel rows, VOD rows.
+- Layout: chat below/right (right only ≥700pt wide), player-controls
+  auto-hide delay (never/2/4/6/10s), Home sections reorder + hide
+  with reset (HomeView sections now data-driven).
+- Searchable settings: SettingsRegistry descriptors + token search,
+  results scroll to anchored sections in the existing Form.
+- Backup/restore: versioned (v1) JSON via file exporter/importer,
+  confirmation summary, tolerant decode, future-version rejection;
+  excludes Keychain tokens, source credentials, proxy config and
+  Client ID (stated in UI). Apply preserves excluded fields.
+- Diagnostics: version, account/chat state, M1 playback metrics,
+  source health, download storage, in-memory error log (AppModel
+  error didSet + snapshot of playback/chat/source/auth errors),
+  copy-to-clipboard credential-free report.
+- Accessibility: control labels audited (player/chat/downloads
+  already labelled), chat font scales with Dynamic Type, system
+  Reduce Motion now also gates animated emotes.
+- Tests: M7SettingsTests (written, not run — no Swift toolchain).
+- Remaining: device verification (file exporter/importer, chat-right
+  layout, accent contrast), localisation only if the maintainer prioritises.
 
 ## M8 — Ad handling investigation (priority 9, modular)
 Research update first (current Twitch countermeasures, policy). If

@@ -134,18 +134,20 @@ Status: **Missing — deliberate, pending policy/technical decision.**
 
 | Feature | Status | Twitchy evidence | Xtra reference | Approach |
 |---|---|---|---|---|
+| Diagnostics | **Implemented M7** | Settings > Data > Diagnostics: version, account/chat state, M1 playback metrics, source health, download storage, in-memory error log, copyable credential-free report | — | Log is session-only by design |
+| Accessibility | **Partial M7** | VoiceOver labels on player/chat/download controls (audited), chat font scales with Dynamic Type, system Reduce Motion respected for animated emotes | — | Remaining: full VoiceOver pass on device, contrast audit per accent |
 | Player buttons customisable | Missing | Fixed overlay; menu = quality+mute | 33+17 pref keys, drag reorder | Ordered button pref + render from it |
 | Chat customisation depth | Partial | 5 prefs (show/font/timestamps/emotes/autoscroll) | 48 chat keys | Extend Preferences (decode-tolerant) |
-| Appearance/themes | Partial | Force-dark toggle, fixed palette/accent | theme_preferences (10) | Preference-driven theme values |
-| Layout customisation | Missing | Fixed 5 destinations/grids | ui_preferences (25), tab reorder | Density/columns first; tabs later |
+| Appearance/themes | **Implemented M7** | Theme system/dark/light (darkTheme migrated), 7 accent colours app-wide tint, list density + thumbnail size applied to grids/channel/VOD rows | theme_preferences (10) | Remaining: custom colour picker, per-surface palettes |
+| Layout customisation | **Partial M7** | Home sections reorder/hide, chat below/right (wide screens), controls auto-hide delay, density/thumbnails | ui_preferences (25), tab reorder | Remaining: tab reorder, grid column count |
 | Playback prefs depth | Partial | Quality/autoplay/PiP/retry | buffer/player/playback prefs | Cellular quality; buffer knobs are Platform-limited in AVPlayer |
 | Search/sorting prefs | Partial | Recents stored; sort not persisted | ui prefs, sort dialogs | Persist + opt-out/delete |
 | Notification prefs | Missing/external | — | live notifications | See A |
 | Download prefs | Missing | Bytes only | 9 keys | See D |
 | Source management UI | Already (strong) | Ordered, enable, test, capabilities | proxy settings | Drag reorder, per-channel rules |
-| Searchable settings | Missing | One Form sheet, 11 prefs | SettingsSearchFragment | Settings registry when count grows |
+| Searchable settings | **Implemented M7** | SettingsRegistry descriptors (title/keywords/section), search field, tap scrolls to anchored section | SettingsSearchFragment | Registry must gain entries as settings are added |
 | Localisation | Missing | Hard-coded English | 17 locales | String Catalog pass (large, defer) |
-| Backup/restore | Missing | JSON + CloudKit only | backup/restore settings | JSON export excluding Keychain secrets |
+| Backup/restore | **Implemented M7** | Versioned JSON export/import via file exporter/importer, confirmation summary, tolerant decode; excludes tokens, source credentials, proxy config and Client ID | backup/restore settings | Sources themselves not backed up (credentials) — re-add after restore |
 | Update checking | Missing | Static version | update prefs | Optional GitHub release check |
 
 ## Twitchy strengths Xtra lacks (preserve)

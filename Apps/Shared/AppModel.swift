@@ -307,7 +307,11 @@ import Network
     }
     var channelsCursor: String?
     var streamsCursor: String?
-    var error: String?
+    var error: String? {
+        didSet { if let error { diagnostics.record("App", error) } }
+    }
+    /// M7 in-memory diagnostics log (never persisted, no credentials).
+    let diagnostics = DiagnosticsLog()
     var loading = false
     var showingSettings = false
     var selectedChannel: ChannelSelection?

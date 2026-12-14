@@ -21,9 +21,15 @@ struct MobilePlaybackOverlay: View {
             let fullscreen = mobile.fullscreen
             let expanded = mobile.expanded
             let bottomBar: CGFloat = model.selectedChannel == nil ? 49 : 0
-            let videoSize = CGSize(width: expanded ? geometry.size.width : 88,
-                                   height: expanded ? (fullscreen ? geometry.size.height : min(geometry.size.width * 9 / 16, geometry.size.height * (mobile.isComposing ? 0.3 : 0.42))) : 49.5)
-            let videoCenter = CGPoint(x: expanded ? geometry.size.width / 2 : 62,
+            // M7 chat position: right column only on wide (landscape/iPad) layouts.
+            let chatRight = expanded && !fullscreen
+                && model.personal.data.preferences.chatLayout == .right
+                && geometry.size.width >= 700
+            let panelWidth: CGFloat = chatRight ? 340 : 0
+            let contentWidth = geometry.size.width - panelWidth
+            let videoSize = CGSize(width: expanded ? contentWidth : 88,
+                                   height: expanded ? (fullscreen ? geometry.size.height : min(contentWidth * 9 / 16, geometry.size.height * (mobile.isComposing ? 0.3 : 0.42))) : 49.5)
+            let videoCenter = CGPoint(x: expanded ? contentWidth / 2 : 62,
                                       y: expanded ? videoSize.height / 2 : geometry.size.height - bottomBar - 38)
             ZStack(alignment: .topLeading) {
                 if expanded { Color(uiColor: .systemBackground).ignoresSafeArea() }
@@ -53,8 +59,11 @@ struct MobilePlaybackOverlay: View {
                             if panel == "Chat" { MobileChatView() }
                             else { detailsPanel }
                         }
-                        .frame(width: geometry.size.width, height: max(0, geometry.size.height - videoSize.height))
-                        .position(x: geometry.size.width / 2, y: videoSize.height + (geometry.size.height - videoSize.height) / 2)
+                        .frame(width: chatRight ? panelWidth : geometry.size.width,
+                               height: chatRight ? geometry.size.height : max(0, geometry.size.height - videoSize.height))
+                        .position(x: chatRight ? contentWidth + panelWidth / 2 : geometry.size.width / 2,
+                                  y: chatRight ? geometry.size.height / 2
+                                               : videoSize.height + (geometry.size.height - videoSize.height) / 2)
                     }
                 }
             }
@@ -92,7 +101,9 @@ struct MobilePlaybackOverlay: View {
         .animation(reduceMotion || model.personal.data.preferences.reduceMotion ? nil : .easeInOut(duration: 0.22), value: mobile.presentation)
         .task(id: "\(mobile.expanded)-\(controlsVisible)-\(model.playback.isPaused)-\(model.playback.state.rawValue)") {
             guard mobile.expanded, controlsVisible, !model.playback.isPaused, model.playback.state == .playing else { return }
-            do { try await Task.sleep(for: .seconds(4)); try Task.checkCancellation(); controlsVisible = false } catch { }
+            let delay = model.personal.data.preferences.controlsAutoHideSeconds
+            guard delay > 0 else { return }
+            do { try await Task.sleep(for: .seconds(delay)); try Task.checkCancellation(); controlsVisible = false } catch { }
         }
     }
     private var playbackIdentity: String {

@@ -11,6 +11,24 @@ import TwitchyDesignSystem
 struct ChatMessageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    /// M7: chat font preference scales with Dynamic Type instead of
+    /// pinning a fixed point size.
+    private var scaledChatFontSize: CGFloat {
+        let base = preferences.chatFontSize
+        let factor: Double = switch dynamicTypeSize {
+        case .xSmall: 0.85
+        case .small: 0.92
+        case .medium: 0.96
+        case .large: 1.0
+        case .xLarge: 1.08
+        case .xxLarge: 1.16
+        case .xxxLarge: 1.25
+        default: 1.4
+        }
+        return CGFloat(base * factor)
+    }
     let message: ChatMessage
     /// Local receipt time, used only when the server timestamp is absent.
     var receivedAt: Date = .now
@@ -25,7 +43,7 @@ struct ChatMessageView: View {
     private var effectiveEmoteSize: CGFloat { emoteSize ?? CGFloat(preferences.chatEmoteSize) }
     private var effectiveBadgeSize: CGFloat { badgeSize ?? CGFloat(preferences.chatBadgeSize) }
     private var animateEmotes: Bool {
-        preferences.animatedEmotes && !preferences.reduceMotion
+        preferences.animatedEmotes && !preferences.reduceMotion && !systemReduceMotion
     }
     /// Catalog with provider toggles applied at render time, so
     /// changing a toggle takes effect without reconnecting chat.
@@ -73,7 +91,7 @@ struct ChatMessageView: View {
                 }
             }
         }
-        .font(.system(size: preferences.chatFontSize))
+        .font(.system(size: scaledChatFontSize))
         .padding(.horizontal, mentioned || message.isHighlighted ? 6 : 0)
         .padding(.vertical, mentioned || message.isHighlighted ? 3 : 0)
         .background(mentioned ? TwitchyTheme.accent.opacity(0.18)
