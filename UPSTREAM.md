@@ -30,3 +30,4 @@ pinned upstream commit. All local work happens on separate branches.
 
 Append a dated line below to deliberately trigger a Phase 0A build.
 Each such commit requires separate approval before it is pushed.
+- Build request approved 2026-12-14: Phase 0A unsigned iOS device build.
