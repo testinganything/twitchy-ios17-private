@@ -137,7 +137,23 @@ private struct MobileChatMessage: View {
         .accessibilityElement(children: .ignore).accessibilityLabel(message.chatterUserName + ": " + message.message.text)
     }
     @ViewBuilder private func words(_ text: String) -> some View {
-        ForEach(Array(text.split(separator: " ", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, word in Text(String(word) + " ") }
+        // Third-party emotes (7TV/BTTV/FFZ) render inline; Twitch native
+        // emotes arrive as fragments and are handled by the caller.
+        if model.personal.data.preferences.emotes, chat.emoteCatalog.count > 0 {
+            ForEach(Array(chat.emoteCatalog.tokenise(text).enumerated()), id: \.offset) { _, token in
+                switch token {
+                case .text(let value):
+                    ForEach(Array(value.split(separator: " ", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, word in Text(String(word) + " ") }
+                case .emote(let emote):
+                    if let url = emote.url(preferredScale: 2) {
+                        AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Text(emote.name).font(.caption2) }
+                            .frame(width: 24, height: 24).accessibilityLabel(emote.name)
+                    } else { Text(emote.name + " ") }
+                }
+            }
+        } else {
+            ForEach(Array(text.split(separator: " ", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, word in Text(String(word) + " ") }
+        }
     }
     private var usernameColor: Color {
         let hex = message.color.replacingOccurrences(of: "#", with: "")

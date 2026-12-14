@@ -28,6 +28,9 @@ public enum EventSubPolicy {
     public private(set) var status = "Disconnected"
     public private(set) var error: String?
     public private(set) var badgeImages: [String: URL] = [:]
+    /// 7TV/BTTV/FFZ emotes for the connected channel (empty until loaded).
+    public private(set) var emoteCatalog = EmoteCatalog()
+    private let emoteService = ThirdPartyEmoteService()
     private var task: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
@@ -49,6 +52,10 @@ public enum EventSubPolicy {
                 guard generation == current else { return }
                 for set in global.data + channel.data { for version in set.versions { badgeImages["\(set.setId)/\(version.id)"] = URL(string: version.imageUrl1x) } }
             } catch { self.error = "Chat badges could not be loaded." }
+            // Third-party emotes load independently of badges/EventSub;
+            // provider failures degrade to fewer emotes, never broken chat.
+            let catalog = await emoteService.catalog(broadcasterID: broadcasterID)
+            if generation == current { emoteCatalog = catalog }
             var next = URL(string: "wss://eventsub.wss.twitch.tv/ws")!
             var migrated = false; var failures = 0
             while !Task.isCancelled && generation == current {
@@ -123,5 +130,5 @@ public enum EventSubPolicy {
         guard !seen.contains(event.id) else { return }
         messages.append(event); seen.append(event.id); messages = Array(messages.suffix(300)); seen = Array(seen.suffix(600))
     }
-    public func disconnect() { migratingSocket?.cancel(with: .normalClosure, reason: nil); migratingSocket = nil; migrationReader?.cancel(); migrationReader = nil; generation = UUID(); task?.cancel(); task = nil; watchdog?.cancel(); watchdog = nil; socket?.cancel(with: .normalClosure, reason: nil); socket = nil; status = "Disconnected"; badgeImages = [:] }
+    public func disconnect() { migratingSocket?.cancel(with: .normalClosure, reason: nil); migratingSocket = nil; migrationReader?.cancel(); migrationReader = nil; generation = UUID(); task?.cancel(); task = nil; watchdog?.cancel(); watchdog = nil; socket?.cancel(with: .normalClosure, reason: nil); socket = nil; status = "Disconnected"; badgeImages = [:]; emoteCatalog = EmoteCatalog() }
 }

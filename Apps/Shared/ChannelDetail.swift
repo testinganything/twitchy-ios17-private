@@ -283,7 +283,7 @@ struct ChatPanel: View {
                                 if model.personal.data.preferences.timestamps { Text((receivedAt[message.id] ?? .now).formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
                                 ForEach(message.badges, id: \.setId) { badge in if let url = chat.badgeImages["\(badge.setId)/\(badge.id)"] { AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Color.clear }.frame(width: 18, height: 18).accessibilityLabel(badge.setId) } }
                                 Text(message.chatterUserName).bold().foregroundStyle(chatColor(message.color))
-                                if model.personal.data.preferences.emotes { MessageFragments(message: message) } else { Text(message.message.text) }
+                                if model.personal.data.preferences.emotes { MessageFragments(message: message, catalog: chat.emoteCatalog) } else { Text(message.message.text) }
                                 }.font(.system(size: model.personal.data.preferences.chatFontSize)).id(message.id)
                                 #endif
                             }
@@ -365,9 +365,29 @@ struct ChatPanel: View {
 }
 struct MessageFragments: View {
     var message: TwitchyChat.ChatMessage
+    var catalog = EmoteCatalog()
     var body: some View {
-        // Fragment images remain in a horizontal flow; text keeps native Unicode shaping.
-        HStack(alignment: .top, spacing: 2) { ForEach(Array(message.message.fragments.enumerated()), id: \.offset) { _, fragment in if let emote = fragment.emote { AsyncImage(url: URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(emote.id)/default/dark/1.0")) { image in image.resizable().scaledToFit() } placeholder: { Text(fragment.text) }.frame(width: 28, height: 28).accessibilityLabel(fragment.text) } else { Text(fragment.text).fixedSize(horizontal: false, vertical: true) } } }
+        // Twitch native emotes arrive as fragments; third-party emotes
+        // (7TV/BTTV/FFZ) are tokenised from the text fragments.
+        HStack(alignment: .top, spacing: 2) {
+            ForEach(Array(message.message.fragments.enumerated()), id: \.offset) { _, fragment in
+                if let emote = fragment.emote {
+                    AsyncImage(url: URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(emote.id)/default/dark/1.0")) { image in image.resizable().scaledToFit() } placeholder: { Text(fragment.text) }
+                        .frame(width: 28, height: 28).accessibilityLabel(fragment.text)
+                } else if catalog.count > 0 {
+                    ForEach(Array(catalog.tokenise(fragment.text).enumerated()), id: \.offset) { _, token in
+                        switch token {
+                        case .text(let value): Text(value).fixedSize(horizontal: false, vertical: true)
+                        case .emote(let emote):
+                            if let url = emote.url(preferredScale: 2) {
+                                AsyncImage(url: url) { image in image.resizable().scaledToFit() } placeholder: { Text(emote.name) }
+                                    .frame(width: 28, height: 28).accessibilityLabel(emote.name)
+                            } else { Text(emote.name) }
+                        }
+                    }
+                } else { Text(fragment.text).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
     }
 }
 
