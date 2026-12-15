@@ -14,37 +14,12 @@ workflows:
           source: true
       cancel_previous_builds: true
     scripts:
-      - name: Verify environment
-        script: |
-          set -euo pipefail
-          sw_vers
-          uname -m
-          xcodebuild -version
-          xcrun swift --version
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun simctl list runtimes | grep -i ios || true
-          df -h .
-      - name: Swift Package tests and contract check
-        script: |
-          set -o pipefail
-          ./scripts/test.sh 2>&1 | tee package-tests.log
-      - name: iOS device build (unsigned)
-        script: |
-          set -o pipefail
-          xcodebuild -project Twitchy.xcodeproj -scheme Twitchy-iOS \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build-device \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build 2>&1 | tee ios-device-build.log
-      - name: iOS simulator build-for-testing
-        script: |
-          set -o pipefail
-          xcodebuild -project Twitchy.xcodeproj -scheme Twitchy-iOS \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build-simulator \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build-for-testing 2>&1 | tee ios-simulator-build.log
+      - name: Shared iOS validation
+        script: bash scripts/ci-validate.sh
     artifacts:
+      - environment.log
+      - contract.log
       - package-tests.log
       - ios-device-build.log
       - ios-simulator-build.log
+      - stage-summary.txt

@@ -28,42 +28,25 @@ jobs:
   ios-validation:
     runs-on: xcode-27
     timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify environment
-        run: |
-          set -euo pipefail
-          sw_vers; uname -m; xcodebuild -version; xcrun swift --version
-          xcrun --sdk iphoneos --show-sdk-version
-          df -h .
-      - name: Swift Package tests and contract check
-        run: |
-          set -o pipefail
-          ./scripts/test.sh 2>&1 | tee package-tests.log
-      - name: iOS device build (unsigned)
+      - name: Shared iOS validation
+        run: bash scripts/ci-validate.sh
+      - name: Upload validation logs
         if: always()
-        run: |
-          set -o pipefail
-          xcodebuild -project Twitchy.xcodeproj -scheme Twitchy-iOS \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build-device \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build 2>&1 | tee ios-device-build.log
-      - name: iOS simulator build-for-testing
-        if: always()
-        run: |
-          set -o pipefail
-          xcodebuild -project Twitchy.xcodeproj -scheme Twitchy-iOS \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build-simulator \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build-for-testing 2>&1 | tee ios-simulator-build.log
-      - name: Upload logs on failure
-        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-validation-logs
-          path: '*.log'
+          path: |
+            environment.log
+            contract.log
+            package-tests.log
+            ios-device-build.log
+            ios-simulator-build.log
+            stage-summary.txt
           retention-days: 7
+          if-no-files-found: warn
