@@ -74,7 +74,7 @@ public enum EmoteAutocomplete {
     /// space, preserving everything before it. Appends when there is no
     /// partial word (picker insertion at end of composer).
     public static func inserting(_ emoteName: String, into text: String) -> String {
-        if let word = currentWord(in: text), text.hasSuffix(word) {
+        if let word = currentWord(in: text), text.hasSuffix(word), emoteName.lowercased().hasPrefix(word.lowercased()) {
             return String(text.dropLast(word.count)) + emoteName + " "
         }
         if text.isEmpty || text.last?.isWhitespace == true { return text + emoteName + " " }

@@ -1081,7 +1081,7 @@ struct TeamDetailView: View {
         .navigationTitle(team.teamDisplayName)
         .task {
             guard let api = model.api else { return }
-            if let full = try? await api.team(name: team.teamName), let full {
+            if let full = try? await api.team(name: team.teamName) {
                 members = full.users ?? []
                 info = full.info ?? team.info
             }

@@ -17,7 +17,7 @@ struct M4PlayerTests {
         let start = Date(timeIntervalSince1970: 1_000_000)
         timer.start(.minutes15, now: start)
         #expect(timer.isActive)
-        #expect(timer.remaining(now: start.addingTimeInterval(60)) == 14 * 60)
+        #expect(timer.remaining(now: start.addingTimeInterval(60)) == 840.0)
         #expect(!timer.shouldFire(now: start.addingTimeInterval(899)))
         #expect(timer.shouldFire(now: start.addingTimeInterval(900)))
         #expect(timer.countdownLabel(now: start) == "Sleep 15:00")
