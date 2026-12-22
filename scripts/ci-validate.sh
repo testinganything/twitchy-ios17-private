@@ -57,7 +57,7 @@ canonical_dev_dir=""
 canonical_swift=""
 [ -n "$effective_dev_dir" ] && canonical_dev_dir=$(canonical "$effective_dev_dir")
 [ -n "$swift_path_raw" ] && canonical_swift=$(canonical "$swift_path_raw")
-swift_path="$canonical_swift"
+swift_path="$swift_path_raw"
 swift_version=""; swift_version_status=1
 if [ -n "$swift_path" ] && [ -x "$swift_path" ]; then
     swift_version_output=$("$swift_path" --version 2>/dev/null); swift_version_status=$?
@@ -137,22 +137,35 @@ run_stage contract contract.log python3 scripts/check_contract.py
 if [ "$toolchain_ok" -eq 1 ]; then
     run_stage package-tests package-tests.log \
         env TWITCHY_SKIP_CONTRACT=1 TWITCHY_SWIFT="$swift_path" bash ./scripts/test.sh
-    run_stage ios-device-build ios-device-build.log \
-        xcodebuild -project Twitchy.xcodeproj -scheme Twitchy-iOS \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build-device \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build
-    run_stage ios-simulator-build ios-simulator-build.log \
-        xcodebuild -project Twitchy.xcodeproj -scheme Twitchy-iOS \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build-simulator \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build-for-testing
+    run_stage ios-archive ios-archive.log \
+        xcodebuild archive -project Twitchy.xcodeproj -scheme Twitchy-iOS \
+            -archivePath build-archive/Twitchy.xcarchive \
+            -sdk iphoneos -arch arm64 -configuration Release \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+    if grep -q '^ios-archive PASS' "$SUMMARY"; then
+        run_stage ipa-package ipa-package.log bash -c '
+            set -euo pipefail
+            APP=build-archive/Twitchy.xcarchive/Products/Applications/Twitchy.app
+            test -d "$APP"
+            BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+            echo "CFBundleIdentifier: $BUNDLE_ID"
+            ARCHS=$(lipo -archs "$APP/Twitchy"); echo "Architectures: $ARCHS"
+            [ "$ARCHS" = "arm64" ]
+            test ! -e "$APP/embedded.mobileprovision"
+            rm -rf Payload Twitchy-unsigned.ipa
+            mkdir Payload; cp -R "$APP" Payload/
+            zip -qry Twitchy-unsigned.ipa Payload
+            unzip -tq Twitchy-unsigned.ipa
+            unzip -l Twitchy-unsigned.ipa | grep -q "Payload/Twitchy.app/Info.plist"
+            shasum -a 256 Twitchy-unsigned.ipa | tee Twitchy-unsigned.ipa.sha256
+            ls -lh Twitchy-unsigned.ipa'
+    else
+        record ipa-package BLOCKED "(archive failed)"
+    fi
 else
     record package-tests BLOCKED "(toolchain gate; not compiled with the wrong Swift)"
-    record ios-device-build BLOCKED "(toolchain gate; not compiled with the wrong Xcode)"
-    record ios-simulator-build BLOCKED "(toolchain gate; not compiled with the wrong Xcode)"
+    record ios-archive BLOCKED "(toolchain gate)"
+    record ipa-package BLOCKED "(toolchain gate)"
 fi
 
 echo "=== VALIDATION SUMMARY ==="

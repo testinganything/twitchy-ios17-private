@@ -341,7 +341,7 @@ public enum PlayerState: String, Sendable { case idle, loading, playing, bufferi
                     break
                 case .seekToLiveEdge(let target):
                     // Bounded live-edge recovery; AVPlayer keeps A/V sync.
-                    player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600))
+                    player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600)) { _ in }
                     if player.timeControlStatus == .paused, !isPaused { player.play() }
                 case .reload:
                     state = .failed; failureIsRetryable = canAdvanceProvider

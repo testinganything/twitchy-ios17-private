@@ -45,8 +45,10 @@ jobs:
             environment.log
             contract.log
             package-tests.log
-            ios-device-build.log
-            ios-simulator-build.log
+            ios-archive.log
+            ipa-package.log
+            Twitchy-unsigned.ipa
+            Twitchy-unsigned.ipa.sha256
             stage-summary.txt
           retention-days: 7
           if-no-files-found: warn
