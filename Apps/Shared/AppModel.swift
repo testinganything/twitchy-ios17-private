@@ -654,6 +654,7 @@ enum LiveNotifications {
                 task.setTaskCompleted(success: false); return
             }
             schedule()
+            nonisolated(unsafe) let refresh = refresh
             let work = Task { @MainActor in
                 let success = await check(model: model)
                 refresh.setTaskCompleted(success: success)
